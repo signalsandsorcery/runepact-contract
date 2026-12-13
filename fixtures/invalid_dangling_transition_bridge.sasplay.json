@@ -1,0 +1,22 @@
+{
+  "contractVersion": "0.1.0-draft",
+  "initialTheme": "explore",
+  "themes": {
+    "explore": {
+      "bpm": 120,
+      "meter": { "numerator": 4, "denominator": 4 },
+      "lengthTicks": 1920,
+      "defaultSync": "bar",
+      "stems": [
+        { "id": "pad", "role": "pads", "uri": "stems/pad.qoa", "codec": "qoa" }
+      ]
+    }
+  },
+  "transitions": [
+    {
+      "from": "explore",
+      "to": "missing_target",
+      "kind": "bridge"
+    }
+  ]
+}

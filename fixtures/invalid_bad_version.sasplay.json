@@ -1,0 +1,16 @@
+{
+  "contractVersion": "0.2.0-future",
+  "initialTheme": "main",
+  "themes": {
+    "main": {
+      "bpm": 120,
+      "meter": { "numerator": 4, "denominator": 4 },
+      "lengthTicks": 1920,
+      "defaultSync": "bar",
+      "stems": [
+        { "id": "s1", "role": "keys", "uri": "stems/s1.qoa", "codec": "qoa" }
+      ]
+    }
+  },
+  "transitions": []
+}

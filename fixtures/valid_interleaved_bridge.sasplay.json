@@ -1,0 +1,38 @@
+{
+  "contractVersion": "0.1.0-draft",
+  "title": "Boss Bridge Interleaved Bundle",
+  "initialTheme": "intro",
+  "containerLayout": "interleaved-chunks",
+  "themes": {
+    "intro": {
+      "bpm": 128,
+      "meter": { "numerator": 7, "denominator": 8 },
+      "lengthTicks": 3360,
+      "defaultSync": "nextCue",
+      "exitCues": [1680],
+      "stems": [
+        { "id": "strings", "role": "strings", "uri": "chunks/intro_strings.opus", "codec": "opus" }
+      ]
+    },
+    "boss": {
+      "bpm": 128,
+      "meter": { "numerator": 4, "denominator": 4 },
+      "lengthTicks": 7680,
+      "defaultSync": "themeEnd",
+      "stems": [
+        { "id": "brass", "role": "brass", "uri": "chunks/boss_brass.flac", "codec": "flac" }
+      ]
+    }
+  },
+  "transitions": [
+    {
+      "from": "intro",
+      "to": "boss",
+      "sync": "nextCue",
+      "kind": "bridge",
+      "bridgeUri": "bridges/intro_to_boss.qoa",
+      "preEntryTicks": 240,
+      "lengthTicks": 480
+    }
+  ]
+}

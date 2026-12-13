@@ -1,0 +1,41 @@
+{
+  "contractVersion": "0.1.0-draft",
+  "title": "Dungeon Explore to Combat",
+  "initialTheme": "explore",
+  "containerLayout": "loose-files",
+  "themes": {
+    "explore": {
+      "bpm": 110,
+      "meter": { "numerator": 4, "denominator": 4 },
+      "lengthTicks": 3840,
+      "postExitTailFrames": 24000,
+      "defaultSync": "bar",
+      "exitCues": [1920, 3840],
+      "stems": [
+        { "id": "pad", "role": "pads", "uri": "stems/explore_pad.qoa", "codec": "qoa" },
+        { "id": "bass", "role": "bass", "uri": "stems/explore_bass.qoa", "codec": "qoa" }
+      ]
+    },
+    "combat": {
+      "bpm": 140,
+      "meter": { "numerator": 4, "denominator": 4 },
+      "lengthTicks": 7680,
+      "postExitTailFrames": 48000,
+      "defaultSync": "beat",
+      "exitCues": [960, 1920, 3840],
+      "stems": [
+        { "id": "drums", "role": "drums", "uri": "stems/combat_drums.qoa", "codec": "qoa" },
+        { "id": "lead", "role": "lead", "uri": "stems/combat_lead.wav", "codec": "wav" }
+      ]
+    }
+  },
+  "transitions": [
+    {
+      "from": "explore",
+      "to": "combat",
+      "sync": "bar",
+      "kind": "crossfade",
+      "crossfadeFrames": 12000
+    }
+  ]
+}
