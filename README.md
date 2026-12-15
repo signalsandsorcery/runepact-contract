@@ -1,18 +1,22 @@
 # Signals & Sorcery Interactive Music Contract (`.sasplay`)
 
-<a href="https://github.com/signalsandsorcery/studio"><img src="https://raw.githubusercontent.com/signalsandsorcery/studio/60cc73241a7406a4a0564e6053d763034f7464d7/sas-app/assets/icon.svg" alt="Blue Signals &amp; Sorcery Studio icon" width="96"></a>
+<p align="center">
+  <img src="docs/images/interactive-music.png" alt="A musical score branches into two paths and rejoins on an open book" width="540">
+</p>
 
 **An open, versioned format for nonlinear and interactive music, designed for Studio exports and playback in Minstrel, web players and game engines.**
 
-**Status: Draft (`0.1.0`) — open for format evolution during M0/M3 benchmarking.**
+**Draft `0.1.0-draft`.** The schema and validator are available for experiments. Studio currently exports fixed arrangements. Interactive export is in development.
 
 [Version 1 schema](v1/schema.json) · [Validator fixtures](fixtures/) · [Studio](https://github.com/signalsandsorcery/studio) · [Minstrel](https://github.com/signalsandsorcery/minstrel-audio-player) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine)
 
-## Design Goals
+## How a song plays
 
-1. **Streaming-first for remote networks:** Supports both loose remote stem URLs (with `Range` coalescing) and time-interleaved chunk containers, with `manifest.json` readable in a single initial fetch.
-2. **Exact musical timing:** Themes and bridges carry `orrery-time` tempo/meter maps, exit grids (`beat`, `bar`, `bars(n)`, `cue`, `immediate`), pre-entry pickups, and post-exit decay tails.
-3. **Interactive & Passive:** Encodes both explicit interaction triggers/RTPC macros *and* autonomous weighted progression rules so a song plays coherently with a phone locked in a pocket.
+The goal is a complete listening experience even when nobody touches a control. An artist can choose a default route through the song and offer alternate paths to the listener.
+
+- **Local and streamed audio.** A song can combine packaged audio with remote assets. The player should verify and buffer both the transition and the start of the destination before committing to a change.
+- **Musical timing.** If either part misses the decision deadline, repeat the current authorized loop and try again at the next musical boundary. A buffering loop should never consume a listener’s request to stay.
+- **Compatibility.** These are playback goals. Use the linked schema and fixtures to check what the current validator accepts.
 
 ## Planned scene and song addressing
 
