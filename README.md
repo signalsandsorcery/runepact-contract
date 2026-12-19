@@ -29,7 +29,7 @@ The second phase adds multiple songs per project. Song-level transitions identif
 The Rust workspace contains a parser and validator. With Rust 1.99.1 or later, run the fixture tests from the repository root.
 
 ```sh
-cargo test --locked -p sas-interactive-contract
+cargo test --locked -p runepact
 ```
 
 ## Licence

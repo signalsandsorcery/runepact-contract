@@ -33,7 +33,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sas-interactive-contract"
+name = "runepact"
 version = "0.1.0"
 dependencies = [
  "serde",

@@ -1,11 +1,11 @@
 [package]
-name = "sas-interactive-contract"
+name = "runepact"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+publish = true
 description = "Parser and validator for Signals & Sorcery .sasplay v1 interactive music manifests."
 
 [dependencies]

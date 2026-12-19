@@ -1,4 +1,4 @@
-use sas_interactive_contract::{
+use runepact::{
     CONTRACT_VERSION_V1_DRAFT, ContainerLayout, ContractError, SasplayManifest,
 };
 

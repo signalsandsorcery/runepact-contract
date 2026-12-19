@@ -1,4 +1,4 @@
-//! `sas-interactive-contract`: `.sasplay` v1 manifest parser and validator.
+//! `runepact`: `.sasplay` v1 manifest parser and validator.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 #![deny(clippy::print_stderr, clippy::print_stdout)]
