@@ -1,6 +1,4 @@
-use runepact::{
-    CONTRACT_VERSION_V1_DRAFT, ContainerLayout, ContractError, SasplayManifest,
-};
+use runepact::{CONTRACT_VERSION_V1_DRAFT, ContainerLayout, ContractError, SasplayManifest};
 
 #[test]
 fn valid_portable_sasplay_fixtures_parse_and_validate() {
@@ -13,7 +11,10 @@ fn valid_portable_sasplay_fixtures_parse_and_validate() {
 
     let bridge = include_str!("../../../fixtures/valid_interleaved_bridge.sasplay.json");
     let m2 = SasplayManifest::parse_and_validate(bridge).expect("valid_interleaved_bridge");
-    assert_eq!(m2.container_layout, Some(ContainerLayout::InterleavedChunks));
+    assert_eq!(
+        m2.container_layout,
+        Some(ContainerLayout::InterleavedChunks)
+    );
     assert_eq!(m2.themes["intro"].meter.numerator, 7);
     assert_eq!(m2.transitions[0].length_ticks, Some(480));
 }
@@ -26,8 +27,7 @@ fn invalid_portable_sasplay_fixtures_fail_with_structured_errors() {
         Err(ContractError::UnsupportedVersion(ref v)) if v == "0.2.0-future"
     ));
 
-    let missing_init =
-        include_str!("../../../fixtures/invalid_missing_initial_theme.sasplay.json");
+    let missing_init = include_str!("../../../fixtures/invalid_missing_initial_theme.sasplay.json");
     assert!(matches!(
         SasplayManifest::parse_and_validate(missing_init),
         Err(ContractError::MissingInitialTheme(ref t)) if t == "nonexistent_theme"
