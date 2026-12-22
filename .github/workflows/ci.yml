@@ -46,6 +46,20 @@ jobs:
           persist-credentials: false
       - run: bash .github/siblings.sh checkout
       - run: cargo test --workspace --locked --no-fail-fast
+  # The conformance kit is made, not stored: the public generator must keep making exactly this kit.
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -EB conformance/generator/conformance_kit.py make "$RUNNER_TEMP/kit"
+      - run: |
+          digest=$(grep -oE '^ +[0-9a-f]{64}$' conformance/README.md | tr -d ' ')
+          test -n "$digest"
+          echo "$digest  $RUNNER_TEMP/kit/expected.json" | sha256sum --check
+      - run: python3 -EB conformance/generator/conformance_kit.py check "$RUNNER_TEMP/kit"
   wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 30
