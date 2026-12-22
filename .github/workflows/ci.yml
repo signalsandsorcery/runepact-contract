@@ -1,0 +1,74 @@
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+defaults:
+  run:
+    shell: bash
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Sibling repositories at the commits pinned in .github/siblings.txt. A path dependency with no pin fails here.
+      - run: bash .github/siblings.sh checkout
+      # Only this workspace's crates: `cargo fmt --all` would also format the siblings.
+      - name: cargo fmt --check, this workspace's crates
+        run: |
+          members=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[].name | "-p " + .')
+          cargo fmt --check $members
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash .github/siblings.sh checkout
+      - run: cargo test --workspace --locked --no-fail-fast
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash .github/siblings.sh checkout
+      - run: rustup target add wasm32-unknown-unknown
+      # The browser player reads songs with these crates, so every library here must build for it.
+      - run: cargo build --workspace --lib --locked --target wasm32-unknown-unknown
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash .github/siblings.sh checkout
+      # Every crate that may be published must package and build from its package. Nothing is uploaded.
+      - name: cargo publish --dry-run, each crate with publish = true
+        run: |
+          crates=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.publish == null) | .name')
+          [ -n "$crates" ] || { echo "no crate in this workspace is publishable"; exit 0; }
+          for crate in $crates; do
+            echo "== $crate"
+            cargo publish --dry-run --locked -p "$crate"
+          done

@@ -1,0 +1,10 @@
+# The sibling repositories this one builds against, one per line:
+#
+#   <repository under github.com/signalsandsorcery> <full 40-character commit>
+#
+# CI checks each one out beside this repository at exactly that commit (.github/siblings.sh). A path dependency on a
+# sibling with no line here fails CI: a sibling never floats on its main branch.
+#
+# To move a sibling, change its commit here in the same pull request that needs the newer code.
+#
+# None yet: the crates on main depend only on crates.io.
