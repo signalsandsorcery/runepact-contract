@@ -7,4 +7,5 @@
 #
 # To move a sibling, change its commit here in the same pull request that needs the newer code.
 #
-# None yet: the crates on main depend only on crates.io.
+# runepact-reader decodes with scriptorium-flac.
+scriptorium-audio-media 07888ffaa976aed247f4312269fa446d4f2ce55f
