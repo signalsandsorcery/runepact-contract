@@ -223,3 +223,48 @@ fn damage_anywhere_is_refused_without_a_panic() {
         }
     }
 }
+
+/// A large song may have one scene or two. `SASPLAY_FEW` names the folder of the two songs.
+#[test]
+#[ignore = "needs the two generated songs"]
+fn a_song_of_one_scene_and_a_song_of_two_play() {
+    let folder =
+        PathBuf::from(std::env::var_os("SASPLAY_FEW").expect("SASPLAY_FEW names the folder"));
+    let songs = [
+        (
+            "large-1-forced.sasplay",
+            "78af5569d482f7fdaaee7be933ff181827edbb985d7bb61aba6c0b5103138c66",
+            &["a"][..],
+            "4e3a0756d613b6ad9df72143f7c92dd9d7dc82caf1da764c3f6bc1920c7d50c6",
+            "7d21aa09df9a765d6af10741a093fd7b9b0212064a875a95acaa8e8fd9a14347",
+        ),
+        (
+            "large-2-forced.sasplay",
+            "360e2e6114d974e9d0b6d52eee24c4cf6fa6d9e47a15a5fa60021e45d1fe5a66",
+            &["a", "b"][..],
+            "403de645ef1060fdab8bcaba9d7b332172f299c1a9b2c165a017b78c2579b0e9",
+            "977cf678fe60ad1ed19f307bc7dbaa35494cd3c3a3147691ebadc55dc4e96812",
+        ),
+    ];
+    for (file, sha256, scenes, endless, stopped) in songs {
+        let bytes = std::fs::read(folder.join(file)).unwrap();
+        assert_eq!(
+            hex(Sha256::digest(&bytes)),
+            sha256,
+            "{file}: not the same song"
+        );
+        let song = open(&bytes).unwrap();
+        let ids: Vec<_> = song.scenes.iter().map(|scene| scene.id.as_str()).collect();
+        assert_eq!(ids, scenes, "{file}");
+        assert_eq!(
+            route(&song, 6, false).last().unwrap().2,
+            endless,
+            "{file} without end"
+        );
+        assert_eq!(
+            route(&song, 3, true).last().unwrap().2,
+            stopped,
+            "{file} stopped"
+        );
+    }
+}

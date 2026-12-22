@@ -24,9 +24,10 @@ pub(crate) const PLAIN: Bounds = Bounds {
     directory: 4096,
     manifest: 64 * 1024,
 };
-/// A song that lists `large-archive-v1`: up to 256 audio members, the manifest and `provenance.json`.
+/// A song that lists `large-archive-v1`: 3 to 256 audio members, the manifest and `provenance.json`. A song of one
+/// scene has three: the scene, the join from silence and the join to silence.
 pub(crate) const LARGE: Bounds = Bounds {
-    members: 16..=258,
+    members: 4..=258,
     directory: 32 * 1024,
     manifest: 2 * 1024 * 1024,
 };
