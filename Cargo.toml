@@ -8,3 +8,6 @@ edition = "2024"
 rust-version = "1.99.1"
 license = "MIT"
 repository = "https://github.com/signalsandsorcery/runepact-contract"
+homepage = "https://signalsandsorcery.com/"
+keywords = ["audio", "interactive-music", "adaptive-music", "file-format", "validation"]
+categories = ["multimedia::audio", "parser-implementations"]

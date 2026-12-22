@@ -4,7 +4,9 @@
   <img src="docs/images/interactive-music.png" alt="A musical score branches into two paths and rejoins on an open book" width="540">
 </p>
 
-**An open, versioned format for nonlinear and interactive music, designed for Studio exports and playback in Minstrel, web players and game engines.**
+**An open, versioned format for nonlinear and interactive music, designed for exports from the Signals & Sorcery desktop app and playback in Minstrel, web players and game engines.**
+
+Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. A `.sasplay` file is what passes from the authoring app to the player. Runepact is the name of this repository and of its Rust crate.
 
 **Draft `0.1.0-draft`.** The schema and validator are available for experiments. Studio currently exports fixed arrangements. Interactive export is in development.
 
