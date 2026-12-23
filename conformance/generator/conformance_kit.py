@@ -507,10 +507,10 @@ def verdict_within(path, limits):
     return said[0]
 
 
-def limit_rows(kit):
+def limit_rows(kit, songs=LIMIT_SONGS):
     """Kit 3: each limit at exactly what the song has (it plays) and one below (it is refused)."""
     rows = []
-    for name in LIMIT_SONGS:
+    for name in songs:
         path = Path(kit) / name
         with ZipFile(path) as archive:
             manifest = json.loads(archive.read("manifest.json"))
@@ -561,12 +561,13 @@ def check(kit):
     """The Python references against a kit: [] when every file behaves as expected.json says."""
     kit = Path(kit)
     expected = json.loads((kit / "expected.json").read_text(encoding="utf-8"))
-    problems = []
+    problems, changed_songs = [], set()
     for row in expected["songs"]:
         path = kit / row["file"]
         data = path.read_bytes()
         if sha256(data).hexdigest() != row["sha256"]:
             problems.append(f"{row['file']}: not the kit's bytes")
+            changed_songs.add(row["file"])
             continue
         try:
             seen = {"file": row["file"], "bytes": len(data), "sha256": row["sha256"], **observe(path)}
@@ -579,7 +580,9 @@ def check(kit):
                             f"got {seen['expect']})")
     if "limits" in expected:                 # kit 3
         try:
-            for row, seen in zip(expected["limits"], limit_rows(kit)):
+            # a song already reported as changed may not even open, so its limits are not asked
+            wanted = [row for row in expected["limits"] if row["file"] not in changed_songs]
+            for row, seen in zip(wanted, limit_rows(kit, [name for name in LIMIT_SONGS if name not in changed_songs])):
                 if row != seen:
                     problems.append(f"{row['file']}: under the limit {row['limit']} the references say {seen}")
         except AssertionError as error:
