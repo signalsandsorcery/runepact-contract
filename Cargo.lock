@@ -122,7 +122,7 @@ dependencies = [
 [[package]]
 name = "scriptorium-flac"
 version = "0.3.0"
-source = "git+https://github.com/signalsandsorcery/scriptorium-audio-media?rev=4a604b47801390f6fa8822c94afd7d7fe6cdeefe#4a604b47801390f6fa8822c94afd7d7fe6cdeefe"
+source = "git+https://github.com/signalsandsorcery/scriptorium-audio-media?rev=f2d5139b9c338bce6f1a287b4546b2123a31b673#f2d5139b9c338bce6f1a287b4546b2123a31b673"
 
 [[package]]
 name = "serde"
