@@ -2,6 +2,14 @@
 
 Changes to the `.sasplay` format and to `runepact`, its Rust parser and validator. Both are drafts: a minor release may change them.
 
+## Unreleased
+
+### Added
+
+- `runepact-writer`, a new crate, not on crates.io yet: writes a `.sasplay` song of format version 3 from its scenes as
+  samples, its order, the passage a listener may repeat and any joins of your own. The other joins are fades of 10 ms, the
+  same as the conformance kit's. The file is read by `runepact-reader` before you get it. It writes no provenance records.
+
 ## runepact-reader 0.1.0 (2026-12-24)
 
 First release of `runepact-reader`, which reads a whole `.sasplay` song. The library `runepact` is unchanged since 0.1.0.

@@ -1,0 +1,18 @@
+[package]
+name = "runepact-writer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+description = "Writes a .sasplay song of format version 3 from its scenes, its joins and its order."
+
+[dependencies]
+runepact-reader = { path = "../runepact-reader" }
+scriptorium-flac = { git = "https://github.com/signalsandsorcery/scriptorium-audio-media", rev = "a995297530bf9ac4665e9e2530d6774d9ee6bc4c", version = "0.3.0" }
+serde_json = "1"
+sha2 = "0.10"
