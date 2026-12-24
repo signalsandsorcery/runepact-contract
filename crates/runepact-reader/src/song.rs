@@ -249,10 +249,15 @@ impl Song {
     }
 }
 
+fn frame(value: &Value) -> Option<usize> {
+    usize::try_from(value.as_u64()?).ok()
+}
+
 fn stay_frames(stay: &Value) -> Checked<Range<usize>> {
     match list(stay, "localFrames")?.as_slice() {
-        [first, end] => match (first.as_u64(), end.as_u64()) {
-            (Some(first), Some(end)) if first < end => Ok(first as usize..end as usize),
+        // Not cut to a smaller `usize`: a frame past its range would name another one.
+        [first, end] => match (frame(first), frame(end)) {
+            (Some(first), Some(end)) if first < end => Ok(first..end),
             _ => damage("the Stay's frames do not rise"),
         },
         _ => damage("the Stay's localFrames is not two frames"),
