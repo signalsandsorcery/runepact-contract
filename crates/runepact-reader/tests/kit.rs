@@ -1,8 +1,9 @@
 //! The shared conformance kit: every song it plays gives the kit's audio, and every song it refuses gives the kit's
 //! code. The kit is generated, not stored here: make it as `conformance/README.md` says, then run
-//! `SASPLAY_KIT=<kit folder>` names the kit. They are marked ignored, because the kit has
-//! to be made first: run them with `cargo test -p runepact-reader -- --include-ignored`. Without the kit they fail then;
-//! they never pass by doing nothing.
+//! `SASPLAY_KIT=<kit folder> cargo test -p runepact-reader -- --include-ignored`.
+//!
+//! The tests are marked ignored because the kit has to be made first. Run without it, they fail: they never pass by
+//! doing nothing.
 
 use std::path::PathBuf;
 
