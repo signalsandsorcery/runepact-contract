@@ -15,6 +15,6 @@ description = "Reads a whole .sasplay song: checks the archive, every hash and e
 # By its commit, and not by a path to a folder beside this repository: so the reader builds from this repository
 # alone, and another project can take it by a commit too.
 [dependencies]
-scriptorium-flac = { git = "https://github.com/signalsandsorcery/scriptorium-audio-media", rev = "d4772ba61d26ce41a4ff82df4f6ec26f00d963cb", version = "0.3.0" }
+scriptorium-flac = { git = "https://github.com/signalsandsorcery/scriptorium-audio-media", rev = "53a6d0bc8357cc4d70df4471bc2df00c7041c430", version = "0.3.0" }
 serde_json = "1"
 sha2 = "0.10"
