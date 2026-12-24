@@ -8,6 +8,11 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 
 - A conformance kit in `conformance/`, for checking other players and exporters. It is not part of the crate.
 
+### Changed
+
+- `runepact-reader` takes `scriptorium-flac` by its commit, no longer by a path to a folder beside this repository. It
+  builds from this repository alone, so another project can name it by a commit: `runepact-reader = { git = "...", rev = "..." }`.
+
 ### Fixed
 
 - `runepact-reader`, where a `usize` has 32 bits (a browser, a 32-bit phone): a directory or a member whose place and size

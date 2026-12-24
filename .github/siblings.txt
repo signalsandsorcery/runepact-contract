@@ -7,5 +7,5 @@
 #
 # To move a sibling, change its commit here in the same pull request that needs the newer code.
 #
-# runepact-reader decodes with scriptorium-flac.
-scriptorium-audio-media e15064b7020c3aa3b624d60948500ee4cf1c130a
+# None at present. runepact-reader takes scriptorium-flac by its commit in its own Cargo.toml, so that the reader
+# builds from this repository alone.
