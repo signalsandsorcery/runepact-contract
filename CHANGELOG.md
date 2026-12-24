@@ -9,6 +9,7 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 - `runepact-writer`, a new crate, not on crates.io yet: writes a `.sasplay` song of format version 3 from its scenes as
   samples, its order, the passage a listener may repeat and any joins of your own. The other joins are fades of 10 ms, the
   same as the conformance kit's. The file is read by `runepact-reader` before you get it. It writes no provenance records.
+  `QUIET_FRAMES` says how far `quiet_ends` reaches, so that an app need not keep that number a second time.
 
 ## runepact-reader 0.1.0 (2026-12-24)
 

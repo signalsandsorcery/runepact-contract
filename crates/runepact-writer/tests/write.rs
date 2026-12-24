@@ -1,7 +1,9 @@
 //! What the writer writes is what the reader plays, and what it cannot write it refuses with a reason.
 
 use runepact_reader::{Limits, open, open_with};
-use runepact_writer::{CHANNELS, Edge, Error, Join, Scene, Song, Stay, quiet_ends, write};
+use runepact_writer::{
+    CHANNELS, Edge, Error, Join, QUIET_FRAMES, RATE, Scene, Song, Stay, quiet_ends, write,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -331,4 +333,27 @@ fn the_ends_of_a_stay_are_silent_without_a_click() {
         (0, 0, 9_600, 9_600, 9_600)
     );
     assert!(left.windows(2).all(|two| (two[0] - two[1]).abs() <= 100));
+}
+
+#[test]
+fn quiet_ends_reaches_as_far_as_it_says() {
+    // 2 ms.
+    assert_eq!(QUIET_FRAMES, RATE as usize / 500);
+    let before = vec![9_600i16; 4_000 * CHANNELS];
+    let stay = 1_000..3_000;
+    let mut samples = before.clone();
+    quiet_ends(&mut samples, &stay);
+    for frame in 0..4_000 {
+        let pair = frame * CHANNELS..(frame + 1) * CHANNELS;
+        let far = frame.abs_diff(stay.start).min(frame.abs_diff(stay.end - 1));
+        assert_eq!(
+            samples[pair.clone()] != before[pair],
+            far < QUIET_FRAMES,
+            "frame {frame}, {far} from an end of the Stay"
+        );
+    }
+    // An app that keeps its own sounds this far away from both ends finds them as they were.
+    let untouched = stay.start + QUIET_FRAMES..stay.end - QUIET_FRAMES;
+    let pairs = untouched.start * CHANNELS..untouched.end * CHANNELS;
+    assert_eq!(samples[pairs.clone()], before[pairs]);
 }
