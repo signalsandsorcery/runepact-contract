@@ -11,6 +11,7 @@ categories.workspace = true
 # Not on crates.io until scriptorium-flac is.
 publish = false
 description = "Reads a whole .sasplay song: checks the archive, every hash and every join, and decodes the audio."
+readme = "../../README.md"
 
 # By its commit, and not by a path to a folder beside this repository: so the reader builds from this repository
 # alone, and another project can take it by a commit too.
