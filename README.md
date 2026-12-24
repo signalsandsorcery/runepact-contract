@@ -28,6 +28,8 @@ The second phase adds multiple songs per project. Song-level transitions identif
 
 ## Check the validator
 
+Releases are on [crates.io](https://crates.io/crates/runepact): `cargo add runepact`.
+
 The Rust workspace contains a parser and validator. With Rust 1.99.1 or later, run the fixture tests from the repository root.
 
 ```sh
