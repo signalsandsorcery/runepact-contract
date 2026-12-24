@@ -12,7 +12,9 @@ categories.workspace = true
 publish = false
 description = "Reads a whole .sasplay song: checks the archive, every hash and every join, and decodes the audio."
 
+# By its commit, and not by a path to a folder beside this repository: so the reader builds from this repository
+# alone, and another project can take it by a commit too.
 [dependencies]
-scriptorium-flac = { path = "../../../scriptorium-audio-media/crates/scriptorium-flac" }
+scriptorium-flac = { git = "https://github.com/signalsandsorcery/scriptorium-audio-media", rev = "e15064b7020c3aa3b624d60948500ee4cf1c130a" }
 serde_json = "1"
 sha2 = "0.10"
