@@ -116,7 +116,8 @@ impl Tail {
             && self.here == self.count
             && bounds.members.contains(&self.count)
             && (1..=bounds.directory).contains(&self.directory)
-            && self.start + self.directory == size - END
+            // The two are the file's own words. Where a `usize` has 32 bits their sum can wrap round to the right one.
+            && self.start.checked_add(self.directory) == Some(size - END)
     }
 
     /// The record is whole, but no song of 1 to 15 scenes has that many members.
@@ -228,7 +229,7 @@ pub(crate) fn peek(bytes: &[u8]) -> Option<Value> {
     if entry.method != 0 || entry.size > LARGE.manifest {
         return None;
     }
-    let at = entry.offset + shift;
+    let at = entry.offset.checked_add(shift)?;
     let head = bytes
         .get(at..at + LOCAL)
         .filter(|head| head[..4] == *b"PK\x03\x04")?;
@@ -313,10 +314,14 @@ pub(crate) fn read<'a>(
             && u16_at(head, 26) == Some(entry.name.len())
             && u16_at(head, 28) == Some(0)
             && upto(bytes, entry.offset + LOCAL, entry.name.len()) == entry.name;
-        if !same || entry.offset < previous || from + entry.size > end.start {
+        // Checked, because with a 32-bit `usize` a size near 4 GiB would wrap round and seem to fit.
+        let to = from
+            .checked_add(entry.size)
+            .filter(|to| same && entry.offset >= previous && *to <= end.start);
+        let Some(to) = to else {
             return damage("stored ZIP range or local/central header mismatch");
-        }
-        previous = from + entry.size;
+        };
+        previous = to;
         let member = Member {
             bytes: &bytes[from..previous],
             crc: entry.crc,

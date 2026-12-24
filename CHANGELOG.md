@@ -8,7 +8,13 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 
 - A conformance kit in `conformance/`, for checking other players and exporters. It is not part of the crate.
 
-The library is unchanged since 0.1.0.
+### Fixed
+
+- `runepact-reader`, where a `usize` has 32 bits (a browser, a 32-bit phone): a directory or a member whose place and size
+  add up past 4 GiB made it panic. It is damage now, as everywhere else.
+- `runepact-reader`: on the same machines a Stay past frame 4,294,967,295 was read as another one. It is damage now.
+
+The library `runepact` is unchanged since 0.1.0.
 
 ## 0.1.0 (2026-12-19)
 

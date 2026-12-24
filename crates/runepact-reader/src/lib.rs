@@ -119,6 +119,9 @@ fn coded<T>(code: Code, message: impl Into<String>) -> Checked<T> {
 }
 
 /// The largest song a player opens. A song over a limit is refused before the audio that crosses it is decoded.
+///
+/// The limits judge the lengths that the manifest states. A member with more audio than it states is decoded up to the
+/// format's longest scene, 23 MB of samples in a large song, and then refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Bytes of the whole file.
