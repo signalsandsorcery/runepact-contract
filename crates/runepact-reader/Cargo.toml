@@ -1,0 +1,18 @@
+[package]
+name = "runepact-reader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# Not on crates.io until scriptorium-flac is.
+publish = false
+description = "Reads a whole .sasplay song: checks the archive, every hash and every join, and decodes the audio."
+
+[dependencies]
+scriptorium-flac = { path = "../../../scriptorium-audio-media/crates/scriptorium-flac" }
+serde_json = "1"
+sha2 = "0.10"
