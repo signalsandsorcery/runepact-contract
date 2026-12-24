@@ -13,6 +13,6 @@ description = "Writes a .sasplay song of format version 3 from its scenes, its j
 
 [dependencies]
 runepact-reader = { path = "../runepact-reader" }
-scriptorium-flac = { git = "https://github.com/signalsandsorcery/scriptorium-audio-media", rev = "4a604b47801390f6fa8822c94afd7d7fe6cdeefe", version = "0.3.0" }
+scriptorium-flac = { git = "https://github.com/signalsandsorcery/scriptorium-audio-media", rev = "f2d5139b9c338bce6f1a287b4546b2123a31b673", version = "0.3.0" }
 serde_json = "1"
 sha2 = "0.10"
