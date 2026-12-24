@@ -60,8 +60,9 @@ const MOST_PLACES: usize = 32;
 const TICK: u64 = RATE as u64 * 60 / 960;
 /// The longest id, so that a member's name stays short.
 const ID_BYTES: usize = 24;
-/// Frames over which [`quiet_ends`] goes down to nothing and comes back.
-const DIP: usize = 96;
+/// How far [`quiet_ends`] reaches, in frames: 2 ms. Around each of the two frames that it makes silent, the frames
+/// nearer than this are made quieter. A frame this far away, or further, is as it was.
+pub const QUIET_FRAMES: usize = 96;
 
 /// One scene of a song.
 #[derive(Clone, Copy, Debug)]
@@ -143,15 +144,17 @@ fn invalid<T>(why: impl Into<String>) -> Result<T, Error> {
     Err(Error::Invalid(why.into()))
 }
 
-/// Makes the first and the last frame of a [`Stay`] silent, with a dip of 2 ms on each side of both.
+/// Makes the first and the last frame of a [`Stay`] silent, with a dip of 2 ms on each side of both:
+/// [`QUIET_FRAMES`] says how far it reaches.
 pub fn quiet_ends(samples: &mut [i16], stay: &Range<usize>) {
     for middle in [stay.start, stay.end.saturating_sub(1)] {
-        for frame in middle.saturating_sub(DIP)..=middle.saturating_add(DIP) {
+        for frame in middle.saturating_sub(QUIET_FRAMES)..=middle.saturating_add(QUIET_FRAMES) {
             let Some(pair) = samples.get_mut(frame * CHANNELS..(frame + 1) * CHANNELS) else {
                 break;
             };
             for sample in pair {
-                *sample = (i32::from(*sample) * frame.abs_diff(middle) as i32 / DIP as i32) as i16;
+                let far = frame.abs_diff(middle) as i32;
+                *sample = (i32::from(*sample) * far / QUIET_FRAMES as i32) as i16;
             }
         }
     }
