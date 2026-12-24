@@ -49,27 +49,37 @@ fn upto(bytes: &[u8], at: usize, len: usize) -> &[u8] {
 }
 
 pub(crate) fn crc32(bytes: &[u8]) -> u32 {
-    const TABLE: [u32; 256] = {
-        let mut table = [0u32; 256];
+    /// The CRC of each byte with 0 to 7 zero bytes after it.
+    const TABLE: [[u32; 256]; 8] = {
+        let mut table = [[0u32; 256]; 8];
         let mut i = 0;
         while i < 256 {
             let mut crc = i as u32;
             let mut bit = 0;
-            while bit < 8 {
+            while bit < 64 {
                 crc = if crc & 1 != 0 {
                     (crc >> 1) ^ 0xEDB8_8320
                 } else {
                     crc >> 1
                 };
                 bit += 1;
+                if bit % 8 == 0 {
+                    table[bit / 8 - 1][i] = crc;
+                }
             }
-            table[i] = crc;
             i += 1;
         }
         table
     };
-    !bytes.iter().fold(u32::MAX, |crc, &b| {
-        (crc >> 8) ^ TABLE[usize::from(crc as u8 ^ b)]
+    // Eight bytes at a time: what each of them adds does not depend on the others.
+    let (eights, rest) = bytes.as_chunks::<8>();
+    let crc = eights.iter().fold(u32::MAX, |crc, eight| {
+        let mixed = (u64::from_le_bytes(*eight) ^ u64::from(crc)).to_le_bytes();
+        let parts = mixed.iter().zip(TABLE.iter().rev());
+        parts.fold(0, |sum, (&byte, table)| sum ^ table[usize::from(byte)])
+    });
+    !rest.iter().fold(crc, |crc, &b| {
+        (crc >> 8) ^ TABLE[0][usize::from(crc as u8 ^ b)]
     })
 }
 
@@ -340,5 +350,26 @@ pub(crate) fn read<'a>(
     match json(raw.bytes, true) {
         Some(manifest) => Ok((manifest, members)),
         None => damage("the manifest is not JSON in UTF-8"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::crc32;
+
+    #[test]
+    fn eight_bytes_at_a_time_give_the_same_crc_as_one() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        let data: Vec<u8> = (0..100u32).map(|i| ((i * i * 37) >> 3) as u8).collect();
+        for from in 0..9 {
+            for to in from..data.len() {
+                let one = !data[from..to].iter().fold(u32::MAX, |crc, &b| {
+                    (0..8).fold(crc ^ u32::from(b), |crc, _| {
+                        (crc >> 1) ^ if crc & 1 == 1 { 0xEDB8_8320 } else { 0 }
+                    })
+                });
+                assert_eq!(crc32(&data[from..to]), one, "{from}..{to}");
+            }
+        }
     }
 }
