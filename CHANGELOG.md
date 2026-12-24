@@ -12,6 +12,10 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
   `QUIET_FRAMES` says how far `quiet_ends` reaches, so that an app need not keep that number a second time.
 - `runepact-writer` writes a song in about a sixth of the time, with the same bytes: the FLAC encoder below it is faster.
 
+### Changed
+
+- `runepact-reader`: the archive's checksums are checked four times as fast. What is refused, and why, is the same.
+
 ## runepact-reader 0.1.0 (2026-12-24)
 
 First release of `runepact-reader`, which reads a whole `.sasplay` song. The library `runepact` is unchanged since 0.1.0.
