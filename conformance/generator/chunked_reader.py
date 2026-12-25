@@ -509,9 +509,9 @@ def measure(path, steps, order=None, *, stop=False, timeout=None, sleep=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("archive")
-    parser.add_argument("--steps", type=int, default=3)
-    parser.add_argument("--order")
+    parser.add_argument("archive", help="a .sasplay file that lists large-archive-v1")
+    parser.add_argument("--steps", type=int, default=3, help="how many scenes to go through (default %(default)s)")
+    parser.add_argument("--order", help="an order to loop instead of the arrangement, such as a,b,a")
     parser.add_argument("--stop", action="store_true", help="the listener stops during the last step: its exit plays")
     args = parser.parse_args(argv)
     try:
