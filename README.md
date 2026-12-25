@@ -19,7 +19,7 @@ A listener who does nothing hears the song as it was arranged. A player may also
 | [`runepact-reader`](crates/runepact-reader) | Open a song. Checks the file, every hash and every transition, and decodes the audio. Reads format versions 2 and 3. |
 | [`runepact-writer`](crates/runepact-writer) | Make a song from scenes as samples. Writes format version 3. |
 | [Conformance kit](conformance/) | 52 generated songs to check a reader of your own: eight that play, and 44 that must be refused, each with its code. |
-| [`runepact`](crates/runepact) | The parser of an earlier draft, a [JSON manifest](v1/schema.json) (version 1) with separate files for each part. It does not open the songs of Studio. |
+| [`runepact`](crates/runepact) | The parser of an earlier draft, a [JSON manifest](v1/schema.json) (version 1) with separate files for each part. It does not open the songs of Lab. |
 
 ## Open a song
 
@@ -47,7 +47,7 @@ To make a song, start with the example at the top of [`runepact-writer`](crates/
 
 ## Where the songs come from, and what plays them
 
-- **Studio** exports and publishes songs in this format. This is new (December 2026): it is in the [source](https://github.com/signalsandsorcery/studio), and not yet in the installers of the [downloads page](https://signalsandsorcery.com/downloads/).
+- **Lab** exports and publishes songs in this format. This is new (December 2026): it is in the [source](https://github.com/signalsandsorcery/studio), and not yet in the installers of the [downloads page](https://signalsandsorcery.com/downloads/).
 - [**Minstrel**](https://github.com/signalsandsorcery/minstrel-audio-player) plays them, as a Rust library.
 - The [**song inspector**](https://signalsandsorcery.com/examples/song-inspector/) shows in your browser what is in a song. [**Song from text**](https://signalsandsorcery.com/examples/song-from-text/) writes one.
 
