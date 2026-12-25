@@ -6,6 +6,8 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 
 ### Added
 
+- The conformance kit's guide has a sentence for the listener for every refusal code, and its tools explain their arguments
+  with `-h`. The songs of the kit are the same.
 - `runepact-writer`, a new crate, not on crates.io yet: writes a `.sasplay` song of format version 3 from its scenes as
   samples, its order, the passage a listener may repeat and any joins of your own. The other joins are fades of 10 ms, the
   same as the conformance kit's. The file is read by `runepact-reader` before you get it. It writes no provenance records.

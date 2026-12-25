@@ -27,3 +27,31 @@ and 52 songs whose digests it lists. A reader test points at the folder (`SASPLA
 Nine songs are new in version 3: three large songs that play (one scene, one scene with a fading seam, two scenes) and six
 `SCENE_COUNT_OUT_OF_RANGE` refusals (a large song has 1 to 15 scenes, any other song exactly 3). The other 43 are
 unchanged from version 2.
+
+## What to tell a listener
+
+A reader's message starts with the code and is for logs. For the person who wanted to hear the song, a sentence of this kind
+says what happened and what to do. The wording is yours to change; the codes are not.
+
+| Code | A sentence for the listener |
+|---|---|
+| `READER_FAULT` | The player hit a problem reading this song, so it didn't play it; please report it. |
+| `ARCHIVE_MALFORMED` | This song file is damaged or incomplete, so it can't play; try downloading it again. |
+| `UNSUPPORTED_FORMAT_VERSION` | This song was made for a newer version of the player, so update the app to hear it. |
+| `UNKNOWN_REQUIRED_FEATURE` | This song uses something this player can't do yet, so update the app to hear it. |
+| `MISSING_REQUIRED_FEATURE` | This song file leaves out something every song of its kind declares, so it can't play; ask whoever shared it to export it again. |
+| `UNKNOWN_EDITS_VERSION` | This song's edits were saved by a newer version of the app, so update the app to hear it. |
+| `UNKNOWN_KIND` | This song file describes a transition in a way the player doesn't recognise, so it can't play; ask whoever shared it to export it again. |
+| `MEMBER_CODEC_MISMATCH` | Part of this song isn't stored the way the file says, so it can't play safely; ask whoever shared it to export it again. |
+| `PROVENANCE_INVALID` | This song's notes on how its transitions were made are damaged, so it won't play; ask whoever shared it to export it again. |
+| `FLAC_MEMBER_INVALID` | Some of this song's audio isn't in the form the player expects, so it can't play; try downloading it again. |
+| `FLAC_DECODE_MISMATCH` | Some of this song's audio is damaged, so it can't play; try downloading it again. |
+| `CHUNK_TABLE_INVALID` | Part of this song's audio isn't laid out the way the file says, so it can't play safely; ask whoever shared it to export it again. |
+| `CHUNK_HASH_MISMATCH` | Part of this song arrived damaged, so it stopped; try again on a steadier connection. |
+| `MEMBER_HASH_MISMATCH` | Part of this song arrived damaged, so it can't play; try downloading it again. |
+| `ASSET_SHA_MISMATCH` | This song was changed after it was saved, and its parts no longer agree, so it can't play safely; ask whoever shared it to export it again. |
+| `SCENE_COUNT_OUT_OF_RANGE` | This song has more scenes, or fewer, than this kind of song file holds, so it can't play; update the app, or ask whoever shared it to export it again. |
+| `SONG_OVER_PLAYER_LIMIT` | This song is larger than this player can open, so it didn't play it; try it on another device. |
+| `TRIM_NOT_AT_SCENE_EDGE`, `TRIM_LONGER_THAN_JOIN`, `SILENCE_ENTRANCE_TRIM`, `SILENCE_EXIT_TRIM`, `BRIDGE_TRIMS_MIXED`, `BRIDGE_TRIMS_UNEQUAL` | This song describes a change between two scenes in a way that can't be played; ask whoever shared it to export it again. |
+
+`READER_FAULT` is never the song's fault: the reader itself failed.

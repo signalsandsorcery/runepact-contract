@@ -1,5 +1,4 @@
-"""The first N steps of an endless performance of one .sasplay, version 2 or 3. A reference, not a
-player.
+"""The first N steps of an endless performance of one .sasplay, version 2 or 3. A reference, not a player.
 
 A port of an earlier `endless-route.py`, which reads only
 version 2 WAV members. This one reads both versions through stream_reference.py's checks (every member's sha256,
@@ -145,8 +144,8 @@ def listing(path, steps, order=None, stop=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("archive", type=Path)
-    parser.add_argument("--steps", type=int, required=True)
+    parser.add_argument("archive", type=Path, help="a .sasplay file")
+    parser.add_argument("--steps", type=int, required=True, help="how many scenes to go through")
     parser.add_argument("--order", help="an authored order to loop instead of the arrangement, such as a,b,a")
     parser.add_argument("--stop", action="store_true", help="the listener stops during the last step")
     args = parser.parse_args(argv)

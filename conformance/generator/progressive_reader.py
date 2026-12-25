@@ -350,12 +350,13 @@ class Reader:
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(prog="progressive-reader", description=__doc__.splitlines()[0])
-    parser.add_argument("archive", type=Path)
-    parser.add_argument("--starts", default="")
-    parser.add_argument("--chunk", type=int, default=CHUNK)
-    parser.add_argument("--retries", type=int, default=RETRIES)
-    parser.add_argument("--simulate", metavar="PLAN")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("archive", type=Path, help="a .sasplay file")
+    parser.add_argument("--starts", default="", help="comma-separated scenes to start at as well, such as b,c")
+    parser.add_argument("--chunk", type=int, default=CHUNK, help="bytes asked for at a time (default %(default)s)")
+    parser.add_argument("--retries", type=int, default=RETRIES, help="how often a failed read is tried again (default %(default)s)")
+    parser.add_argument("--simulate", metavar="PLAN",
+                        help="read as over a bad network: partial=N, stall@OFFSETxTIMES, truncate@OFFSET")
     args = parser.parse_args(argv)
     reader = None
     try:

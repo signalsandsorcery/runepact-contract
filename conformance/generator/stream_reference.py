@@ -907,7 +907,7 @@ def scene_pcm(path, scene):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path)
+    parser.add_argument("archive", type=Path, help="a .sasplay file")
     parser.add_argument("--starts", default="", help="comma-separated scene ids to start at, such as b,c")
     parser.add_argument("--self-seam", metavar="SCENE",
                         help="how SCENE meets itself in an endless loop (literal or the default fade)")
@@ -915,7 +915,7 @@ def main():
     if args.self_seam:
         try:
             report, seam = self_seam(scene_pcm(args.archive, args.self_seam))
-        except Refusal as error:
+        except (OSError, Refusal) as error:
             print(json.dumps({"issues": [str(error)]}, indent=2))
             return 2
         print(json.dumps(dict(report, scene=args.self_seam, seamFrames=len(seam) // STRIDE,
@@ -926,7 +926,7 @@ def main():
         parser.error("name each start scene once")
     try:
         receipt = inspect(args.archive, starts)
-    except Refusal as error:
+    except (OSError, Refusal) as error:
         print(json.dumps({"issues": [str(error)]}, indent=2))
         return 2
     print(json.dumps(receipt, indent=2))

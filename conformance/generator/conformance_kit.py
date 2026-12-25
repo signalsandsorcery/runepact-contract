@@ -18,8 +18,8 @@ expected.json lists, for every file, its bytes and sha256 and either:
   endless_route.py chains them), `stoppedRoute` (3 steps, then the exit) and `firstAudioAtByte`. For the version 2
   and 3 songs that byte is progressive_reader.py's (the first route member complete and verified); for the large
   song it is chunked_reader.py's (the entrance's first chunk and the first scene's first chunk verified); or
-- "expect": a refusal code, with the reference's exact `message` (players show error_help's listener sentence for
-  the code; the message is for logs).
+- "expect": a refusal code, with the reference's exact `message` (for logs; what to tell a listener is in
+  the README beside the generator).
 
 A reader conforms when every "play" song gives the same step digests, chains and first-audio byte, and every other
 song is refused with exactly its code before any of its audio plays. Codes outside the file (NETWORK_STALLED,
@@ -593,9 +593,15 @@ def check(kit):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("make").add_argument("kit", type=Path)
-    commands.add_parser("check").add_argument("kit", type=Path)
+    help_make = "write the 52 songs and expected.json into a new folder (3 to 15 minutes)"
+    help_check = "read every song with the Python reference readers and compare with the kit's expected.json"
+    commands.add_parser("make", help=help_make, description=help_make).add_argument(
+        "kit", type=Path, metavar="NEW_DIR", help="a folder that does not exist yet")
+    commands.add_parser("check", help=help_check, description=help_check).add_argument(
+        "kit", type=Path, metavar="KIT_DIR", help="a folder that make has written")
     args = parser.parse_args(argv)
+    if args.command == "check" and not (args.kit / "expected.json").is_file():
+        parser.error(f"{args.kit} holds no expected.json: first run make with a new folder, then check that folder")
     try:
         if args.command == "make":
             expected = make(args.kit)
