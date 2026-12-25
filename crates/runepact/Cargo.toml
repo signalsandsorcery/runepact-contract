@@ -10,6 +10,7 @@ keywords.workspace = true
 categories.workspace = true
 publish = true
 description = "Parser and validator for Signals & Sorcery .sasplay v1 interactive music manifests."
+readme = "README.md"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
