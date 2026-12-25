@@ -1,40 +1,71 @@
-# Signals & Sorcery Interactive Music Contract (`.sasplay`)
+# Runepact: the `.sasplay` song format
 
 <p align="center">
   <img src="docs/images/interactive-music.png" alt="A musical score branches into two paths and rejoins on an open book" width="540">
 </p>
 
-**An open, versioned format for nonlinear and interactive music, designed for exports from the Signals & Sorcery desktop app and playback in Minstrel, web players and game engines.**
+**A song that can change while it plays, in one file: its scenes, the transitions between them, and the order the artist chose.**
 
-Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. A `.sasplay` file is what passes from the authoring app to the player. Runepact is the name of this repository and of its Rust crate.
+Part of [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music. A `.sasplay` file is what passes from the authoring app to a player. Runepact is the name of this repository and of its Rust crates.
 
-**Draft `0.1.0-draft`.** The schema and validator are available for experiments. Studio currently exports fixed arrangements. Interactive export is in development.
+A listener who does nothing hears the song as it was arranged. A player may also let the listener stay in a part, go to another scene, or let the song wander. The file can hold a transition for each way from one scene to another, so that such a change is not a hard cut.
 
-[Version 1 schema](v1/schema.json) · [Validator fixtures](fixtures/) · [Studio](https://github.com/signalsandsorcery/studio) · [Minstrel](https://github.com/signalsandsorcery/minstrel-audio-player) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine)
+**Status: draft.** The format has a version number, and a reader refuses a version it does not know. It may still change until it is called 1.0.
 
-## How a song plays
+## What is here
 
-The goal is a complete listening experience even when nobody touches a control. An artist can choose a default route through the song and offer alternate paths to the listener.
+| | For what |
+|---|---|
+| [`runepact-reader`](crates/runepact-reader) | Open a song. Checks the file, every hash and every transition, and decodes the audio. Reads format versions 2 and 3. |
+| [`runepact-writer`](crates/runepact-writer) | Make a song from scenes as samples. Writes format version 3. |
+| [Conformance kit](conformance/) | 52 generated songs to check a reader of your own: eight that play, and 44 that must be refused, each with its code. |
+| [`runepact`](crates/runepact) | The parser of an earlier draft, a [JSON manifest](v1/schema.json) (version 1) with separate files for each part. It does not open the songs of Studio. |
 
-- **Local and streamed audio.** A song can combine packaged audio with remote assets. The player should verify and buffer both the transition and the start of the destination before committing to a change.
-- **Musical timing.** If either part misses the decision deadline, repeat the current authorized loop and try again at the next musical boundary. A buffering loop should never consume a listener’s request to stay.
-- **Compatibility.** These are playback goals. Use the linked schema and fixtures to check what the current validator accepts.
+## Open a song
 
-## Planned scene and song addressing
+```rust,no_run
+let bytes = std::fs::read("song.sasplay")?;
+let song = runepact_reader::open(&bytes)?;
+for &place in &song.order {
+    let scene = &song.scenes[place];
+    let seconds = scene.clip.frames() as f64 / f64::from(runepact_reader::RATE);
+    println!("{}: {seconds:.1} s", scene.name);
+}
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
 
-The first Lab export phase packages one song. It carries rendered scene and transition assets, musical timing, directed endpoints, and an arranged scene order when provided. Each ordered pair of distinct scenes has its own transition. Silence is an explicit endpoint for each entrance and exit. With scenes A and B there are six required transitions, including both directions between A and B.
+`open` checks everything before it returns: a song that it gives back can be played without another check. A song that it refuses names one code, such as `MEMBER_HASH_MISMATCH`. The codes are the same in every reader, so two players can be compared.
 
-The second phase adds multiple songs per project. Song-level transitions identify authored exit and entry points. Scene-level transitions can name a scene in another song by its song and scene identities. The reader must resolve either kind of destination without relying on display names. These are planned requirements for versioned changes. The published draft schema and its compatibility rules are the current contract. [Lab workflow](https://signalsandsorcery.com/app/#from-studio-to-lab)
+For your own project, take the reader by a commit of this repository:
 
-## Check the validator
+```toml
+[dependencies]
+runepact-reader = { git = "https://github.com/signalsandsorcery/runepact-contract", rev = "<a commit>" }
+```
 
-Releases are on [crates.io](https://crates.io/crates/runepact): `cargo add runepact`.
+To make a song, start with the example at the top of [`runepact-writer`](crates/runepact-writer/src/lib.rs).
 
-The Rust workspace contains a parser and validator. With Rust 1.99.1 or later, run the fixture tests from the repository root.
+## Where the songs come from, and what plays them
+
+- **Studio** exports and publishes songs in this format. This is new (December 2026): it is in the [source](https://github.com/signalsandsorcery/studio), and not yet in the installers of the [downloads page](https://signalsandsorcery.com/downloads/).
+- [**Minstrel**](https://github.com/signalsandsorcery/minstrel-audio-player) plays them, as a Rust library.
+- The [**song inspector**](https://signalsandsorcery.com/examples/song-inspector/) shows in your browser what is in a song. [**Song from text**](https://signalsandsorcery.com/examples/song-from-text/) writes one.
+
+## Limits today
+
+- One song in a file. A file with several songs, and transitions between songs, are planned.
+- 48 kHz, stereo, 16 bits. Version 3 stores the audio as FLAC, version 2 as WAV.
+- 1 to 15 scenes.
+
+## Work on it
+
+With the Rust version of [`rust-toolchain.toml`](rust-toolchain.toml), from the root of the repository:
 
 ```sh
-cargo test --locked -p runepact
+cargo test --locked --workspace
 ```
+
+[Changelog](CHANGELOG.md) · [Notes for contributors](AGENTS.md)
 
 ## Licence
 

@@ -30,6 +30,11 @@
 
 mod zip;
 
+/// The example of the repository's README is a test. It stands here because this crate is not on crates.io.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct Readme;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;

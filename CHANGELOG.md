@@ -11,6 +11,8 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
   same as the conformance kit's. The file is read by `runepact-reader` before you get it. It writes no provenance records.
   `QUIET_FRAMES` says how far `quiet_ends` reaches, so that an app need not keep that number a second time.
 - `runepact-writer` writes a song in about a sixth of the time, with the same bytes: the FLAC encoder below it is faster.
+- The READMEs say what reads and writes the songs of today, and `runepact`, the parser of the first draft, has one of
+  its own. Their examples are tests.
 
 ## runepact-reader 0.1.0 (2026-12-24)
 
