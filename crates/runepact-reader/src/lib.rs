@@ -34,6 +34,8 @@ macro_rules! codes {
 }
 
 codes! {
+    /// The archive's members are not stored in hands-off play order.
+    ArchiveNotInPlayOrder = "ARCHIVE_NOT_IN_PLAY_ORDER",
     /// The archive or its manifest is damaged.
     ArchiveMalformed = "ARCHIVE_MALFORMED",
     /// A binding names another version of its audio.

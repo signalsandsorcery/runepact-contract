@@ -273,11 +273,11 @@ impl Member<'_> {
     }
 }
 
-/// The manifest and the other members by name.
+/// The manifest, its stored member order (by offset), and the other members by name.
 pub(crate) fn read<'a>(
     bytes: &'a [u8],
     bounds: &Bounds,
-) -> Checked<(Value, BTreeMap<&'a str, Member<'a>>)> {
+) -> Checked<(Value, Vec<&'a str>, BTreeMap<&'a str, Member<'a>>)> {
     let end = tail(bytes);
     let Some(end) = end.as_ref().filter(|end| end.within(bounds, bytes.len())) else {
         // A whole end record with a number of members no song has is a wrong number of scenes, not damage.
@@ -303,7 +303,8 @@ pub(crate) fn read<'a>(
         return damage("expected a stored ZIP of unflagged members");
     }
     entries.sort_by_key(|entry| entry.offset);
-    let (mut members, mut previous) = (BTreeMap::new(), 0);
+    let (mut members, mut order, mut previous) =
+        (BTreeMap::new(), Vec::with_capacity(entries.len()), 0);
     for entry in &entries {
         let Some(name) = std::str::from_utf8(entry.name)
             .ok()
@@ -336,6 +337,7 @@ pub(crate) fn read<'a>(
             bytes: &bytes[from..previous],
             crc: entry.crc,
         };
+        order.push(name);
         if members.insert(name, member).is_some() {
             return damage("two ZIP members have one name");
         }
@@ -348,7 +350,7 @@ pub(crate) fn read<'a>(
     }
     raw.check_crc()?;
     match json(raw.bytes, true) {
-        Some(manifest) => Ok((manifest, members)),
+        Some(manifest) => Ok((manifest, order, members)),
         None => damage("the manifest is not JSON in UTF-8"),
     }
 }
