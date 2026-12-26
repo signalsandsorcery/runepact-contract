@@ -124,6 +124,39 @@ pub struct Song<'a> {
     pub final_silence_frames: usize,
 }
 
+/// Optional third-party and adaptive metadata for one [`Scene`].
+///
+/// Baseline songs need none of these fields. Generators, game engines and adaptive players use them to tag scenes by
+/// state, drive continuous energy controls, or align transitions to beat-tracked live/AI audio whose tempo drifts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneMeta<'a> {
+    /// Semantic cues such as `"intro"`, `"explore"`, `"combat"`, or `"outro"`.
+    pub tags: &'a [&'a str],
+    /// Normalized perceptual energy in `0.0..=1.0`.
+    pub energy: Option<f64>,
+    /// Normalized mood/valence in `0.0..=1.0`.
+    pub valence: Option<f64>,
+    /// Beat or downbeat frame positions within the scene for variable-tempo recordings.
+    pub beat_frames: &'a [usize],
+    /// Pre-entry pickup (anacrusis) length in frames.
+    pub pickup_frames: usize,
+    /// Post-exit ring-out tail length in frames.
+    pub tail_frames: usize,
+    /// Reverse-DNS vendor conditioning metadata (`serde_json::Value::Object`).
+    pub vendor: Option<Value>,
+}
+
+/// Optional archive-level forward-compatible extension metadata.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SongMeta<'a> {
+    /// Non-required capabilities present in the manifest (`extensionsUsed`).
+    pub extensions_used: &'a [&'a str],
+    /// Reverse-DNS vendor metadata at the manifest root.
+    pub vendor: Option<Value>,
+    /// Optional per-scene metadata aligned by index with [`Song::scenes`].
+    pub scenes: &'a [SceneMeta<'a>],
+}
+
 /// Why a song was not written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -165,6 +198,258 @@ pub fn quiet_ends(samples: &mut [i16], stay: &Range<usize>) {
     }
 }
 
+/// Finds a low-energy, beat-aligned [`Stay`] window inside `samples` between `head_margin` and `frames - tail_margin`.
+///
+/// Third-party generators can pass the returned range to [`quiet_ends`] and [`Stay`] instead of choosing seam frames by
+/// hand. Returns `None` when the scene has no room for at least [`FADE_FRAMES`] between its margins.
+pub fn auto_stay(
+    samples: &[i16],
+    bpm: u16,
+    head_margin: usize,
+    tail_margin: usize,
+) -> Option<Range<usize>> {
+    let frames = samples.len() / CHANNELS;
+    let start_min = head_margin.saturating_add(QUIET_FRAMES);
+    let end_max = frames.checked_sub(tail_margin.saturating_add(QUIET_FRAMES))?;
+    if end_max <= start_min.saturating_add(FADE_FRAMES) {
+        return None;
+    }
+    let safe_bpm = usize::from(bpm.clamp(1, 999));
+    let beat = ((RATE as usize) * 60 / safe_bpm).max(FADE_FRAMES);
+    let bar = beat.saturating_mul(4);
+    let available = end_max - start_min;
+    let span = if available >= bar {
+        (available / bar) * bar
+    } else if available >= beat {
+        (available / beat) * beat
+    } else {
+        available
+    };
+    if span < FADE_FRAMES {
+        return None;
+    }
+    let step = (beat / 8).clamp(32, 2048);
+    let seam_energy = |center: usize| -> u64 {
+        let lo = center.saturating_sub(QUIET_FRAMES);
+        let hi = (center + QUIET_FRAMES).min(frames.saturating_sub(1));
+        (lo..=hi)
+            .map(|f| {
+                let l = i64::from(samples[f * CHANNELS]).unsigned_abs();
+                let r = i64::from(samples[f * CHANNELS + 1]).unsigned_abs();
+                l + r
+            })
+            .sum()
+    };
+    let mut best: Option<(u64, Range<usize>)> = None;
+    let mut pos = start_min;
+    while pos + span <= end_max {
+        let end = pos + span;
+        let cost = seam_energy(pos) + seam_energy(end - 1);
+        if best.as_ref().is_none_or(|(best_cost, _)| cost < *best_cost) {
+            best = Some((cost, pos..end));
+        }
+        pos = pos.saturating_add(step);
+    }
+    best.map(|(_, range)| range)
+}
+
+/// Builds a sample-accurate equal-power stereo crossfade of `frames` frames from the end of `from_tail` into the start
+/// of `to_head`.
+///
+/// Uses a `cos`/`sin` equal-power curve so uncorrelated audio crosses without the 3 dB mid-fade dip of a linear ramp,
+/// giving multi-scene songs musical transitions without requiring `N²` AI bridge generations.
+pub fn equal_power_join(from_tail: &[i16], to_head: &[i16], frames: usize) -> Vec<i16> {
+    if frames == 0 {
+        return Vec::new();
+    }
+    let count = frames * CHANNELS;
+    let tail_frames = from_tail.len() / CHANNELS;
+    let head_frames = to_head.len() / CHANNELS;
+    let tail_offset = tail_frames.saturating_sub(frames);
+    let denom = (frames.saturating_sub(1)).max(1) as f64;
+    let mut out = Vec::with_capacity(count);
+    for frame in 0..frames {
+        let phase = (frame as f64 / denom) * core::f64::consts::FRAC_PI_2;
+        let (gain_out, gain_in) = if frames == 1 {
+            (
+                core::f64::consts::FRAC_1_SQRT_2,
+                core::f64::consts::FRAC_1_SQRT_2,
+            )
+        } else {
+            (phase.cos(), phase.sin())
+        };
+        for ch in 0..CHANNELS {
+            let a = if tail_offset + frame < tail_frames {
+                f64::from(from_tail[(tail_offset + frame) * CHANNELS + ch])
+            } else {
+                0.0
+            };
+            let b = if frame < head_frames {
+                f64::from(to_head[frame * CHANNELS + ch])
+            } else {
+                0.0
+            };
+            let mixed = (a * gain_out + b * gain_in)
+                .round()
+                .clamp(f64::from(i16::MIN), f64::from(i16::MAX));
+            out.push(mixed as i16);
+        }
+    }
+    out
+}
+
+/// Renders an opened [`runepact_reader::Song`] to an exact stereo duration of `target_frames` frames (`target_frames *
+/// 2` interleaved `i16` samples at [`RATE`]).
+///
+/// Used by video, reel, podcast and game tools to fit an interactive song to an arbitrary cue length:
+/// - When `target_frames` is longer than a single pass of the arrangement, repeats the song's [`Stay`] window (or wraps
+///   the arrangement seamlessly) enough times to cover `target_frames`, ending through the song's exit join when room
+///   allows.
+/// - Applies a smooth cosine fade-out over up to `2_400` frames (`50 ms`) when truncating mid-stream so the cut never
+///   clicks.
+pub fn render_for_duration(song: &runepact_reader::Song, target_frames: usize) -> Vec<i16> {
+    if target_frames == 0 || song.order.is_empty() {
+        return Vec::new();
+    }
+    let mut base_frames = 0usize;
+    let mut before: Edge = None;
+    for (place, &scene) in song.order.iter().enumerate() {
+        let after = song.order.get(place + 1).copied();
+        if let Some(step) = song.step(before, scene, after) {
+            base_frames = base_frames
+                .saturating_add(step.join.frames.len())
+                .saturating_add(step.scene.frames.len());
+        }
+        before = Some(scene);
+    }
+    let exit_frames = song.join(before, None).map_or(0, |exit| exit.clip.frames());
+    let full_once = base_frames.saturating_add(exit_frames);
+    let stay_extra = song
+        .stay
+        .as_ref()
+        .map(|s| s.frames.len())
+        .filter(|&len| len > 0);
+    let extra_needed = target_frames.saturating_sub(full_once);
+    let mut stay_repeats = match (stay_extra, extra_needed > 0) {
+        (Some(len), true) => extra_needed.div_ceil(len),
+        _ => 0,
+    };
+
+    let mut out = Vec::with_capacity(target_frames * CHANNELS);
+    let push_span = |buf: &mut Vec<i16>, samples: &[i16], range: Range<usize>, limit: usize| {
+        let left = limit.saturating_sub(buf.len() / CHANNELS);
+        if left == 0 || range.start >= range.end {
+            return;
+        }
+        let take = range.len().min(left);
+        let start = range.start * CHANNELS;
+        let end = (range.start + take) * CHANNELS;
+        if end <= samples.len() {
+            buf.extend_from_slice(&samples[start..end]);
+        }
+    };
+
+    let mut truncated = false;
+    'outer: loop {
+        let mut prev: Edge = None;
+        for (place, &scene) in song.order.iter().enumerate() {
+            let after = song.order.get(place + 1).copied();
+            let Some(step) = song.step(prev, scene, after) else {
+                break 'outer;
+            };
+            push_span(
+                &mut out,
+                step.join.clip.samples(),
+                step.join.frames.clone(),
+                target_frames,
+            );
+            if out.len() / CHANNELS >= target_frames {
+                truncated = true;
+                break 'outer;
+            }
+            if let Some(stay) = song
+                .stay
+                .as_ref()
+                .filter(|s| s.place == place && stay_repeats > 0)
+            {
+                push_span(
+                    &mut out,
+                    step.scene.clip.samples(),
+                    step.scene.frames.start..stay.frames.end,
+                    target_frames,
+                );
+                while stay_repeats > 0 && out.len() / CHANNELS < target_frames {
+                    stay_repeats -= 1;
+                    push_span(
+                        &mut out,
+                        step.scene.clip.samples(),
+                        stay.frames.clone(),
+                        target_frames,
+                    );
+                }
+                push_span(
+                    &mut out,
+                    step.scene.clip.samples(),
+                    stay.frames.end..step.scene.frames.end,
+                    target_frames,
+                );
+            } else {
+                push_span(
+                    &mut out,
+                    step.scene.clip.samples(),
+                    step.scene.frames,
+                    target_frames,
+                );
+            }
+            if out.len() / CHANNELS >= target_frames {
+                truncated = true;
+                break 'outer;
+            }
+            prev = Some(scene);
+        }
+        // If no Stay was available and we still have significant time left, loop the arrangement before exiting.
+        if stay_extra.is_none()
+            && base_frames > 0
+            && (out.len() / CHANNELS).saturating_add(exit_frames + FADE_FRAMES) < target_frames
+        {
+            continue;
+        }
+        if let Some(exit) = song.join(prev, None) {
+            let before_exit = out.len() / CHANNELS;
+            push_span(
+                &mut out,
+                exit.clip.samples(),
+                0..exit.clip.frames(),
+                target_frames,
+            );
+            if (out.len() / CHANNELS) - before_exit < exit.clip.frames() {
+                truncated = true;
+            }
+        }
+        break;
+    }
+
+    if truncated {
+        let written_frames = out.len() / CHANNELS;
+        let fade_len = written_frames.min(2_400);
+        if fade_len > 1 {
+            let start = written_frames - fade_len;
+            let denom = (fade_len - 1) as f64;
+            for i in 0..fade_len {
+                let gain = ((i as f64 / denom) * core::f64::consts::FRAC_PI_2).cos();
+                for ch in 0..CHANNELS {
+                    let idx = (start + i) * CHANNELS + ch;
+                    out[idx] = (f64::from(out[idx]) * gain).round() as i16;
+                }
+            }
+        }
+    }
+    if out.len() < target_frames * CHANNELS {
+        out.resize(target_frames * CHANNELS, 0);
+    }
+    out
+}
+
 /// A join as it is written.
 struct Placed {
     from: Edge,
@@ -176,7 +461,19 @@ struct Placed {
 
 /// Writes the song. The same song gives the same bytes on every machine.
 pub fn write(song: &Song<'_>) -> Result<Vec<u8>, Error> {
+    write_with_meta(song, &SongMeta::default())
+}
+
+/// Writes the song with optional third-party scene tags, energy axes, beat grids, and vendor conditioning metadata.
+pub fn write_with_meta(song: &Song<'_>, meta: &SongMeta<'_>) -> Result<Vec<u8>, Error> {
     check(song)?;
+    if !meta.scenes.is_empty() && meta.scenes.len() != song.scenes.len() {
+        return invalid(format!(
+            "scene metadata has {} entries for {} scenes",
+            meta.scenes.len(),
+            song.scenes.len()
+        ));
+    }
     let joins = joins(song)?;
     let large = is_large(song, &joins)?;
 
@@ -207,7 +504,7 @@ pub fn write(song: &Song<'_>) -> Result<Vec<u8>, Error> {
         members.insert(id, bytes);
     }
 
-    let raw = manifest(song, &joins, large, assets).to_string();
+    let raw = manifest(song, meta, &joins, large, assets).to_string();
     // As they are first heard, so that a player that is still loading can start; then the rest by name.
     let mut order = Vec::new();
     let mut before = None;
@@ -471,7 +768,13 @@ fn chunks(id: &str, flac: &[u8]) -> Result<Value, Error> {
     Ok(rows.into())
 }
 
-fn manifest(song: &Song<'_>, joins: &[Placed], large: bool, assets: Map<String, Value>) -> Value {
+fn manifest(
+    song: &Song<'_>,
+    meta: &SongMeta<'_>,
+    joins: &[Placed],
+    large: bool,
+    assets: Map<String, Value>,
+) -> Value {
     let side = |edge: Edge| match edge {
         Some(scene) => {
             json!({"kind": "scene", "songId": song.id, "sceneId": song.scenes[scene].id})
@@ -497,14 +800,38 @@ fn manifest(song: &Song<'_>, joins: &[Placed], large: bool, assets: Map<String, 
         features.push("large-archive-v1");
     }
 
-    let scenes: Map<String, Value> = (song.scenes.iter())
-        .map(|scene| {
-            let row = json!({
+    let scenes: Map<String, Value> = (song.scenes.iter().enumerate())
+        .map(|(index, scene)| {
+            let mut row = json!({
                 "asset": clip(scene),
                 "bpm": scene.bpm,
                 "displayName": scene.name,
                 "lengthTicks": ticks(scene).unwrap_or(0),
             });
+            if let Some(extra) = meta.scenes.get(index) {
+                let obj = row.as_object_mut().expect("scene row is an object");
+                if !extra.tags.is_empty() {
+                    obj.insert("tags".into(), json!(extra.tags));
+                }
+                if let Some(energy) = extra.energy.filter(|v| v.is_finite()) {
+                    obj.insert("energy".into(), json!(energy.clamp(0.0, 1.0)));
+                }
+                if let Some(valence) = extra.valence.filter(|v| v.is_finite()) {
+                    obj.insert("valence".into(), json!(valence.clamp(0.0, 1.0)));
+                }
+                if !extra.beat_frames.is_empty() {
+                    obj.insert("beatFrames".into(), json!(extra.beat_frames));
+                }
+                if extra.pickup_frames > 0 {
+                    obj.insert("pickupFrames".into(), json!(extra.pickup_frames));
+                }
+                if extra.tail_frames > 0 {
+                    obj.insert("tailFrames".into(), json!(extra.tail_frames));
+                }
+                if let Some(vendor) = extra.vendor.as_ref().filter(|v| v.is_object()) {
+                    obj.insert("vendor".into(), vendor.clone());
+                }
+            }
             (scene.id.to_owned(), row)
         })
         .collect();
@@ -552,7 +879,7 @@ fn manifest(song: &Song<'_>, joins: &[Placed], large: bool, assets: Map<String, 
     stay["label"] = format!("Stay on {}", scene.name).into();
     stay["maxAdditionalPasses"] = 1.into();
 
-    json!({
+    let mut root = json!({
         "proposalVersion": 3,
         "sampleRateHz": RATE,
         "ticksPerQuarter": 960,
@@ -568,5 +895,13 @@ fn manifest(song: &Song<'_>, joins: &[Placed], large: bool, assets: Map<String, 
             "artistStay": stay,
             "finalSilenceFrames": song.final_silence_frames,
         },
-    })
+    });
+    let obj = root.as_object_mut().expect("manifest root is an object");
+    if !meta.extensions_used.is_empty() {
+        obj.insert("extensionsUsed".into(), json!(meta.extensions_used));
+    }
+    if let Some(vendor) = meta.vendor.as_ref().filter(|v| v.is_object()) {
+        obj.insert("vendor".into(), vendor.clone());
+    }
+    root
 }

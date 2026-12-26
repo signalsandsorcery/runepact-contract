@@ -36,6 +36,16 @@ impl Clip {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ParsedSceneMeta {
+    tags: Vec<String>,
+    energy: Option<f64>,
+    valence: Option<f64>,
+    beat_frames: Vec<usize>,
+    pickup_frames: usize,
+    tail_frames: usize,
+}
+
 /// One scene of a song.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -47,6 +57,39 @@ pub struct Scene {
     pub bpm: Option<f64>,
     /// The whole scene. What sounds is a part of it: its joins replace its edges.
     pub clip: Clip,
+    meta: ParsedSceneMeta,
+}
+
+impl Scene {
+    /// Optional semantic tags (such as `"intro"`, `"explore"`, `"combat"`, `"outro"`).
+    pub fn tags(&self) -> &[String] {
+        &self.meta.tags
+    }
+
+    /// Optional normalized perceptual energy in `[0.0, 1.0]`.
+    pub fn energy(&self) -> Option<f64> {
+        self.meta.energy
+    }
+
+    /// Optional normalized valence/mood in `[0.0, 1.0]`.
+    pub fn valence(&self) -> Option<f64> {
+        self.meta.valence
+    }
+
+    /// Optional beat or downbeat frame positions for variable-tempo recordings.
+    pub fn beat_frames(&self) -> &[usize] {
+        &self.meta.beat_frames
+    }
+
+    /// Optional pre-entry pickup (anacrusis) length in frames.
+    pub fn pickup_frames(&self) -> usize {
+        self.meta.pickup_frames
+    }
+
+    /// Optional post-exit decay/reverb tail length in frames.
+    pub fn tail_frames(&self) -> usize {
+        self.meta.tail_frames
+    }
 }
 
 /// One end of a join: a scene by its place in [`Song::scenes`], or silence.
@@ -109,6 +152,15 @@ pub struct Song {
 }
 
 impl Song {
+    /// Indices in [`Song::scenes`] of every scene carrying `tag`.
+    pub fn scenes_with_tag(&self, tag: &str) -> Vec<usize> {
+        self.scenes
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, scene)| scene.tags().iter().any(|t| t == tag).then_some(idx))
+            .collect()
+    }
+
     /// The join between two edges, when the song has one. A scene meets itself only where the arrangement wraps.
     pub fn join(&self, from: Edge, to: Edge) -> Option<&Join> {
         self.joins.get(&(from, to))
@@ -144,11 +196,14 @@ impl Song {
         };
         let mut scenes = Vec::new();
         for (id, scene) in object(song, "scenes")? {
+            let clip = clip(text(scene, "asset")?)?;
+            let meta = parse_scene_meta(scene, clip.frames());
             scenes.push(Scene {
                 id: id.clone(),
                 name: scene["displayName"].as_str().unwrap_or(id).to_owned(),
                 bpm: scene["bpm"].as_f64(),
-                clip: clip(text(scene, "asset")?)?,
+                clip,
+                meta,
             });
         }
         scenes.sort_by(|a, b| a.id.cmp(&b.id));
@@ -251,6 +306,58 @@ impl Song {
 
 fn frame(value: &Value) -> Option<usize> {
     usize::try_from(value.as_u64()?).ok()
+}
+
+fn parse_scene_meta(scene: &Value, max_frames: usize) -> ParsedSceneMeta {
+    let unit = |key: &str| {
+        scene
+            .get(key)
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+    };
+    let tags = scene
+        .get("tags")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let beat_frames = scene
+        .get("beatFrames")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            let mut frames: Vec<usize> = arr
+                .iter()
+                .filter_map(frame)
+                .filter(|&f| f <= max_frames)
+                .collect();
+            frames.sort_unstable();
+            frames.dedup();
+            frames
+        })
+        .unwrap_or_default();
+    let pickup_frames = scene
+        .get("pickupFrames")
+        .and_then(frame)
+        .unwrap_or(0)
+        .min(max_frames);
+    let tail_frames = scene
+        .get("tailFrames")
+        .and_then(frame)
+        .unwrap_or(0)
+        .min(max_frames);
+    ParsedSceneMeta {
+        tags,
+        energy: unit("energy"),
+        valence: unit("valence"),
+        beat_frames,
+        pickup_frames,
+        tail_frames,
+    }
 }
 
 fn stay_frames(stay: &Value) -> Checked<Range<usize>> {
