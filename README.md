@@ -16,10 +16,17 @@ A listener who does nothing hears the song as it was arranged. A player may also
 
 | | For what |
 |---|---|
-| [`runepact-reader`](crates/runepact-reader) | Open a song. Checks the file, every hash and every transition, and decodes the audio. Reads format versions 2 and 3. |
-| [`runepact-writer`](crates/runepact-writer) | Make a song from scenes as samples. Writes format version 3. |
+| [`runepact-reader`](crates/runepact-reader) | Open a song. Checks the file, every hash and every transition, and decodes the audio. Reads format versions 2 and 3 ([v3 JSON Schema](v3/schema.json)). |
+| [`runepact-writer`](crates/runepact-writer) | Make a song from scenes as samples. Writes format version 3 ([v3 JSON Schema](v3/schema.json)). |
 | [Conformance kit](conformance/) | 52 generated songs to check a reader of your own: eight that play, and 44 that must be refused, each with its code. |
 | [`runepact`](crates/runepact) | The parser of an earlier draft, a [JSON manifest](v1/schema.json) (version 1) with separate files for each part. It does not open the songs of Lab. |
+
+## Format versions (v1 vs v3)
+
+- **Version 3 ([`v3/schema.json`](v3/schema.json))** is the current `.sasplay` published song format: a single stored-ZIP archive holding `manifest.json` (`proposalVersion: 3`) and 48 kHz 16-bit stereo FLAC audio members. Plain songs hold 3 scenes (16 archive members); songs listing `large-archive-v1` hold 1 to 15 scenes with chunked FLAC hashes and optional `provenance.json`.
+- **Version 2** uses the same stored-ZIP manifest structure with WAV audio members instead of FLAC. `runepact-reader` still opens version 2 archives.
+- **Version 1 ([`v1/schema.json`](v1/schema.json))** is a historical multi-stem loose-file draft (`contractVersion: "0.1.0-draft"`) parsed by the `runepact` crate. It is separate from the playable `.sasplay` format.
+- **Note on extensions:** Published/player songs in this format are `.sasplay` stored-ZIP archives; authoring project files use `.sasproj`.
 
 ## Open a song
 
