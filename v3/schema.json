@@ -1,0 +1,309 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://signalsandsorcery.com/contract/interactive/v3/schema.json",
+  "title": "Signals & Sorcery Interactive Song Manifest (.sasplay format v3)",
+  "description": "JSON Schema for manifest.json inside a .sasplay stored-ZIP archive of proposalVersion 3, matching runepact-reader and runepact-writer.",
+  "type": "object",
+  "required": [
+    "proposalVersion",
+    "sampleRateHz",
+    "requiredFeatures",
+    "song",
+    "assets",
+    "edits"
+  ],
+  "properties": {
+    "proposalVersion": {
+      "type": "integer",
+      "const": 3
+    },
+    "sampleRateHz": {
+      "type": "integer",
+      "const": 48000
+    },
+    "ticksPerQuarter": {
+      "type": "integer",
+      "const": 960
+    },
+    "requiredFeatures": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "artist-stay-v1",
+          "edited-transitions-v1",
+          "one-sided-fades-v1",
+          "flac-members-v1",
+          "generated-entrances-v1",
+          "large-archive-v1"
+        ]
+      },
+      "allOf": [
+        { "contains": { "const": "artist-stay-v1" } },
+        { "contains": { "const": "edited-transitions-v1" } },
+        { "contains": { "const": "one-sided-fades-v1" } },
+        { "contains": { "const": "flac-members-v1" } }
+      ]
+    },
+    "song": {
+      "type": "object",
+      "required": ["id", "scenes", "arrangement"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scenes": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 15,
+          "additionalProperties": {
+            "type": "object",
+            "required": ["asset"],
+            "properties": {
+              "asset": { "type": "string", "minLength": 1 },
+              "displayName": { "type": "string" },
+              "bpm": { "type": "number", "minimum": 1, "maximum": 999 },
+              "lengthTicks": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "arrangement": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["instance", "scene"],
+            "properties": {
+              "instance": { "type": "string", "minLength": 1 },
+              "scene": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "assets": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/assetPin"
+      }
+    },
+    "directedTransitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "authoredKind"],
+        "properties": {
+          "from": { "$ref": "#/$defs/endpoint" },
+          "to": { "$ref": "#/$defs/endpoint" },
+          "asset": { "type": "string" },
+          "authoredKind": {
+            "type": "string",
+            "enum": ["entrance", "exit", "crossfade"]
+          }
+        }
+      }
+    },
+    "provenance": {
+      "description": "Large-archive songs only: reference to provenance.json stored inside the archive.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": { "const": "provenance.json" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": { "type": "integer", "minimum": 0, "maximum": 2097152 }
+      }
+    },
+    "edits": {
+      "type": "object",
+      "required": [
+        "version",
+        "treatments",
+        "repeatRegions",
+        "artistStay",
+        "finalSilenceFrames"
+      ],
+      "properties": {
+        "version": { "type": "integer", "const": 1 },
+        "savedGeneration": { "type": "integer", "minimum": 0 },
+        "treatments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/treatment" }
+        },
+        "repeatRegions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/binding" }
+        },
+        "artistStay": { "$ref": "#/$defs/binding" },
+        "finalSilenceFrames": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 499999
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "requiredFeatures": {
+        "contains": { "const": "large-archive-v1" }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "song": {
+        "properties": {
+          "scenes": {
+            "minProperties": 1,
+            "maxProperties": 15
+          }
+        }
+      },
+      "assets": {
+        "additionalProperties": {
+          "required": ["chunks"],
+          "not": { "required": ["provenance"] }
+        }
+      }
+    }
+  },
+  "else": {
+    "not": { "required": ["provenance"] },
+    "properties": {
+      "song": {
+        "properties": {
+          "scenes": {
+            "minProperties": 3,
+            "maxProperties": 3
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "endpoint": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "sceneId"],
+          "properties": {
+            "kind": { "const": "scene" },
+            "songId": { "type": "string" },
+            "sceneId": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "silence" }
+          }
+        }
+      ]
+    },
+    "framePair": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "integer", "minimum": 0 }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "provenanceRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "prompt",
+        "generatedAt",
+        "sourceOptionSha256",
+        "approvedBridgeSha256"
+      ],
+      "properties": {
+        "model": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "generatedAt": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "sourceOptionSha256": { "$ref": "#/$defs/sha256" },
+        "approvedBridgeSha256": { "$ref": "#/$defs/sha256" },
+        "approveGainDb": {
+          "type": "number",
+          "minimum": -24,
+          "exclusiveMaximum": 0
+        }
+      }
+    },
+    "chunkEntry": {
+      "type": "array",
+      "prefixItems": [
+        { "$ref": "#/$defs/sha256" },
+        { "type": "integer", "minimum": 0, "multipleOf": 4096 },
+        { "type": "integer", "minimum": 1, "maximum": 1048576 }
+      ],
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "assetPin": {
+      "type": "object",
+      "required": ["codec", "frames", "path", "sha256"],
+      "properties": {
+        "codec": { "const": "flac" },
+        "frames": { "type": "integer", "minimum": 1, "maximum": 5760000 },
+        "path": { "type": "string", "pattern": "\\.flac$" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "chunks": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/chunkEntry" }
+        },
+        "provenance": { "$ref": "#/$defs/provenanceRecord" }
+      }
+    },
+    "treatment": {
+      "type": "object",
+      "required": [
+        "kind",
+        "from",
+        "to",
+        "overlapAsset",
+        "sourceTrim",
+        "destinationTrim"
+      ],
+      "properties": {
+        "kind": { "type": "string", "enum": ["fade", "cut"] },
+        "from": { "$ref": "#/$defs/endpoint" },
+        "to": { "$ref": "#/$defs/endpoint" },
+        "overlapAsset": { "type": "string", "minLength": 1 },
+        "sourceAsset": { "type": ["string", "null"] },
+        "destinationAsset": { "type": ["string", "null"] },
+        "sourceTrim": { "$ref": "#/$defs/framePair" },
+        "destinationTrim": { "$ref": "#/$defs/framePair" }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "required": ["occurrenceId", "assetId", "assetSha256", "localFrames"],
+      "properties": {
+        "songId": { "type": "string" },
+        "sceneId": { "type": "string" },
+        "occurrenceId": { "type": "string", "minLength": 1 },
+        "assetId": { "type": "string", "minLength": 1 },
+        "assetSha256": { "$ref": "#/$defs/sha256" },
+        "localFrames": { "$ref": "#/$defs/framePair" },
+        "preparedSeams": { "$ref": "#/$defs/framePair" },
+        "label": { "type": "string" },
+        "maxAdditionalPasses": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
