@@ -25,6 +25,16 @@
       "type": "integer",
       "const": 960
     },
+    "extensionsUsed": {
+      "description": "Optional non-breaking capabilities present in this archive (glTF-style forward compatibility; baseline readers safely ignore unknown optional extensions).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "vendor": {
+      "description": "Optional reverse-DNS vendor conditioning/metadata namespace (MIDI SysEx style, e.g. 'google.lyria', 'com.elevenlabs'). Baseline players ignore unknown vendor keys.",
+      "type": "object"
+    },
     "requiredFeatures": {
       "type": "array",
       "uniqueItems": true,
@@ -65,7 +75,47 @@
               "asset": { "type": "string", "minLength": 1 },
               "displayName": { "type": "string" },
               "bpm": { "type": "number", "minimum": 1, "maximum": 999 },
-              "lengthTicks": { "type": "integer", "minimum": 0 }
+              "lengthTicks": { "type": "integer", "minimum": 0 },
+              "tags": {
+                "description": "Optional semantic cues for games, apps, and directors (e.g. 'intro', 'explore', 'combat', 'outro').",
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "energy": {
+                "description": "Optional normalized perceptual energy/intensity in [0.0, 1.0].",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "valence": {
+                "description": "Optional normalized mood/valence axis in [0.0, 1.0].",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "beatFrames": {
+                "description": "Optional monotonic beat/downbeat frame offsets for variable-tempo AI or live recordings.",
+                "type": "array",
+                "items": { "type": "integer", "minimum": 0 }
+              },
+              "pickupFrames": {
+                "description": "Optional anacrusis (pre-downbeat pickup) length in frames.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "tailFrames": {
+                "description": "Optional post-exit reverb/decay ring-out length in frames.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "stems": {
+                "description": "Optional baked role-stem mix descriptors (drums, bass, harmony, lead, vocals, ambience).",
+                "type": "object"
+              },
+              "vendor": {
+                "description": "Optional vendor-specific generator conditioning metadata.",
+                "type": "object"
+              }
             }
           }
         },
@@ -101,6 +151,18 @@
           "authoredKind": {
             "type": "string",
             "enum": ["entrance", "exit", "crossfade"]
+          },
+          "joinKind": {
+            "description": "Optional transition realization hint: authored/AI audio bridge vs parametric crossfade/cut.",
+            "type": "string",
+            "enum": ["authored", "equal-power", "beat-cut", "filter-sweep"]
+          },
+          "overlapFrames": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "vendor": {
+            "type": "object"
           }
         }
       }

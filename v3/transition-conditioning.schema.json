@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://signalsandsorcery.com/contract/interactive/v3/transition-conditioning.schema.json",
+  "title": "Runepact Third-Party Transition Conditioning Contract (v1)",
+  "description": "Model-agnostic request and response schema ('AI as the Seam') allowing any third-party audio generator, local diffusion model, or deterministic DSP engine to synthesize sample-aligned bridges between two Runepact scenes.",
+  "oneOf": [
+    { "$ref": "#/$defs/transitionRequest" },
+    { "$ref": "#/$defs/transitionResponse" }
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "anchorAudio": {
+      "type": "object",
+      "required": ["frames", "uriOrBase64"],
+      "properties": {
+        "sceneId": { "type": "string", "minLength": 1 },
+        "frames": { "type": "integer", "minimum": 1 },
+        "bpm": { "type": "number", "minimum": 1, "maximum": 999 },
+        "beatFrames": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "tonalCenter": { "type": "string" },
+        "chords": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "energy": { "type": "number", "minimum": 0, "maximum": 1 },
+        "codec": {
+          "type": "string",
+          "enum": ["wav", "flac", "pcm-s16le"],
+          "default": "flac"
+        },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "uriOrBase64": { "type": "string", "minLength": 1 }
+      }
+    },
+    "transitionRequest": {
+      "type": "object",
+      "required": ["contract", "requestVersion", "sampleRateHz", "tail", "head"],
+      "properties": {
+        "contract": { "const": "runepact.transition-conditioning" },
+        "requestVersion": { "const": 1 },
+        "sampleRateHz": { "type": "integer", "enum": [44100, 48000], "default": 48000 },
+        "tail": {
+          "description": "Outgoing scene tail context (typically the final 1-4 bars of Scene A).",
+          "$ref": "#/$defs/anchorAudio"
+        },
+        "head": {
+          "description": "Incoming scene head context (typically the opening 1-4 bars of Scene B).",
+          "$ref": "#/$defs/anchorAudio"
+        },
+        "targetBars": { "type": "number", "exclusiveMinimum": 0, "maximum": 32 },
+        "targetFrames": { "type": "integer", "minimum": 480, "maximum": 499999 },
+        "styleTags": {
+          "description": "Musical transition intent (e.g. 'drum-fill', 'riser', 'filter-sweep', 'breakdown', 'equal-power').",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "forbiddenRoles": {
+          "description": "Roles the generator must leave out of the bridge (e.g. ['vocals'] to avoid uncanny vocal gibberish).",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "determinismSeed": { "type": "integer", "minimum": 0 },
+        "vendor": {
+          "description": "Optional model-specific parameters isolated by reverse-DNS key (e.g. 'google.lyria', 'stability.audio').",
+          "type": "object"
+        }
+      }
+    },
+    "transitionResponse": {
+      "type": "object",
+      "required": [
+        "contract",
+        "requestVersion",
+        "sampleRateHz",
+        "frames",
+        "trimFromFrames",
+        "trimToFrames",
+        "codec",
+        "sha256",
+        "uriOrBase64"
+      ],
+      "properties": {
+        "contract": { "const": "runepact.transition-conditioning" },
+        "requestVersion": { "const": 1 },
+        "sampleRateHz": { "type": "integer", "enum": [44100, 48000] },
+        "frames": { "type": "integer", "minimum": 480, "maximum": 499999 },
+        "trimFromFrames": {
+          "description": "Frames replaced from the end of the outgoing scene.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 499999
+        },
+        "trimToFrames": {
+          "description": "Frames replaced from the start of the incoming scene.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 499999
+        },
+        "joinKind": {
+          "type": "string",
+          "enum": ["authored", "equal-power", "beat-cut", "filter-sweep"]
+        },
+        "codec": {
+          "type": "string",
+          "enum": ["wav", "flac", "pcm-s16le"]
+        },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "uriOrBase64": { "type": "string", "minLength": 1 },
+        "provenance": {
+          "type": "object",
+          "properties": {
+            "model": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "prompt": { "type": "string", "maxLength": 4096 },
+            "generatedAt": { "type": "string" }
+          }
+        },
+        "vendor": { "type": "object" }
+      }
+    }
+  }
+}

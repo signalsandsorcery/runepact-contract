@@ -357,3 +357,98 @@ fn quiet_ends_reaches_as_far_as_it_says() {
     let pairs = untouched.start * CHANNELS..untouched.end * CHANNELS;
     assert_eq!(samples[pairs.clone()], before[pairs]);
 }
+
+#[test]
+fn third_party_scene_metadata_auto_stay_equal_power_and_duration_cut_round_trip() {
+    use runepact_writer::{
+        FADE_FRAMES, SceneMeta, SongMeta, auto_stay, equal_power_join, render_for_duration,
+        write_with_meta,
+    };
+    use serde_json::json;
+
+    // Two scenes of raw audio without pre-calculated Stay frames.
+    let mut explore: Vec<i16> = (0..192_000 * CHANNELS)
+        .map(|i| ((i as i32 * 37 % 8_000) - 4_000) as i16)
+        .collect();
+    let combat: Vec<i16> = (0..192_000 * CHANNELS)
+        .map(|i| ((i as i32 * 53 % 10_000) - 5_000) as i16)
+        .collect();
+
+    let stay_frames = auto_stay(&explore, 120, FADE_FRAMES, FADE_FRAMES).expect("auto_stay window");
+    quiet_ends(&mut explore, &stay_frames);
+    let crossfade = equal_power_join(&explore, &combat, 24_000);
+    assert_eq!(crossfade.len(), 24_000 * CHANNELS);
+
+    let given = Song {
+        id: "neon-chase",
+        scenes: vec![
+            Scene {
+                id: "explore",
+                name: "Explore",
+                bpm: 120,
+                samples: &explore,
+            },
+            Scene {
+                id: "combat",
+                name: "Combat",
+                bpm: 120,
+                samples: &combat,
+            },
+        ],
+        order: vec![0, 1],
+        joins: vec![Join {
+            from: Some(0),
+            to: Some(1),
+            samples: &crossfade,
+            trim: 24_000,
+        }],
+        stay: Stay {
+            place: 0,
+            frames: stay_frames.clone(),
+        },
+        final_silence_frames: 12_000,
+    };
+
+    let scene_metas = [
+        SceneMeta {
+            tags: &["intro", "explore"],
+            energy: Some(0.35),
+            valence: Some(0.65),
+            beat_frames: &[0, 24_000, 48_000, 72_000],
+            pickup_frames: 0,
+            tail_frames: 4_800,
+            vendor: Some(json!({"google.lyria": {"seed": 42}})),
+        },
+        SceneMeta {
+            tags: &["combat"],
+            energy: Some(0.92),
+            valence: Some(0.25),
+            beat_frames: &[0, 24_000, 48_000],
+            pickup_frames: 1_200,
+            tail_frames: 0,
+            vendor: None,
+        },
+    ];
+    let meta = SongMeta {
+        extensions_used: &["runepact.scene-tags.v1", "runepact.beat-grid.v1"],
+        vendor: Some(json!({"org.example": {"generator": "third-party"}})),
+        scenes: &scene_metas,
+    };
+
+    let bytes = write_with_meta(&given, &meta).expect("write_with_meta");
+    let opened = open(&bytes).expect("open song with metadata");
+    // Scenes are sorted by id: "combat" (0), "explore" (1).
+    assert_eq!(opened.scenes_with_tag("combat"), vec![0]);
+    assert_eq!(opened.scenes_with_tag("explore"), vec![1]);
+    assert_eq!(opened.scenes[0].energy(), Some(0.92));
+    assert_eq!(opened.scenes[0].pickup_frames(), 1_200);
+    assert_eq!(opened.scenes[1].beat_frames(), &[0, 24_000, 48_000, 72_000]);
+    assert_eq!(opened.scenes[1].tail_frames(), 4_800);
+
+    // Short video cut (2.5 s = 120,000 frames) and extended cut (12 s = 576,000 frames).
+    let short_cut = render_for_duration(&opened, 120_000);
+    assert_eq!(short_cut.len(), 120_000 * CHANNELS);
+    assert_eq!(&short_cut[short_cut.len() - CHANNELS..], &[0, 0]);
+    let long_cut = render_for_duration(&opened, 576_000);
+    assert_eq!(long_cut.len(), 576_000 * CHANNELS);
+}
