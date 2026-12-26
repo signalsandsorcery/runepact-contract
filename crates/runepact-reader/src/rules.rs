@@ -111,14 +111,18 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits, version: &mut Option<i64>) -> 
             format_gate(&manifest, version)?;
         }
     }
-    let (manifest, members) = archive::read(bytes, if large { &LARGE } else { &PLAIN })?;
+    let (manifest, order, members) = archive::read(bytes, if large { &LARGE } else { &PLAIN })?;
     let format = format_gate(&manifest, version)?;
     if !large && lists(&manifest, LARGE_ARCHIVE) {
         return damage("expected a bounded stored ZIP directory");
     }
+    let has_provenance = members.contains_key(PROVENANCE);
     let clips = assets(&manifest, members, format, large, limits)?;
     bindings(&manifest)?;
     trims(&manifest, &clips)?;
+    if format == 3 {
+        play_order(&manifest, &order, has_provenance)?;
+    }
     Song::build(&manifest, format, &clips, (!large).then_some(ROUTE_FRAMES))
 }
 
@@ -776,4 +780,142 @@ fn trims(manifest: &Value, clips: &BTreeMap<String, Clip>) -> Checked<()> {
         }
     }
     Ok(())
+}
+
+/// Checks that a version 3 archive stores its members in hands-off play order:
+/// `manifest.json` first, then unique route entrances/scenes/joins, then remaining assets sorted by path,
+/// and `provenance.json` last when present.
+fn play_order(manifest: &Value, actual: &[&str], has_provenance: bool) -> Checked<()> {
+    let assets_obj = object(manifest, "assets")?;
+    let mut joins: BTreeMap<(Option<&str>, Option<&str>), &str> = BTreeMap::new();
+    for row in list(field(manifest, "edits")?, "treatments")? {
+        joins.insert(
+            (endpoint(field(row, "from")?)?, endpoint(field(row, "to")?)?),
+            text(row, "overlapAsset")?,
+        );
+    }
+    let song = field(manifest, "song")?;
+    let scenes = object(song, "scenes")?;
+    let arrangement = list(song, "arrangement")?;
+    let mut route: Vec<Option<&str>> = Vec::with_capacity(arrangement.len() + 2);
+    route.push(None);
+    for row in arrangement {
+        route.push(Some(text(row, "scene")?));
+    }
+    route.push(None);
+
+    let asset_path = |id: &str| -> Checked<&str> {
+        let entry = assets_obj
+            .get(id)
+            .ok_or_else(|| Fault::Damage(format!("missing asset {id}")))?;
+        text(entry, "path")
+    };
+
+    let mut expected: Vec<&str> = Vec::with_capacity(actual.len());
+    expected.push("manifest.json");
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for pair in route.windows(2) {
+        let (before, after) = (pair[0], pair[1]);
+        if let Some(join_asset) = joins.get(&(before, after)) {
+            let path = asset_path(join_asset)?;
+            if seen.insert(path) {
+                expected.push(path);
+            }
+        }
+        if let Some(scene_id) = after {
+            let scene_asset = text(
+                scenes
+                    .get(scene_id)
+                    .ok_or_else(|| Fault::Damage(format!("missing scene {scene_id}")))?,
+                "asset",
+            )?;
+            let path = asset_path(scene_asset)?;
+            if seen.insert(path) {
+                expected.push(path);
+            }
+        }
+    }
+    let mut rest: Vec<&str> = Vec::new();
+    for entry in assets_obj.values() {
+        let path = text(entry, "path")?;
+        if seen.insert(path) {
+            rest.push(path);
+        }
+    }
+    rest.sort_unstable();
+    expected.extend(rest);
+    if has_provenance {
+        expected.push(PROVENANCE);
+    }
+    if actual != expected.as_slice() {
+        return coded(
+            Code::ArchiveNotInPlayOrder,
+            "the archive's members are not stored in hands-off play order",
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::play_order;
+    use crate::{Code, Fault};
+    use serde_json::json;
+
+    #[test]
+    fn play_order_accepts_route_order_and_rejects_sorted_order() {
+        let manifest = json!({
+            "assets": {
+                "s1": { "path": "audio/s1.flac" },
+                "s2": { "path": "audio/s2.flac" },
+                "in": { "path": "audio/in.flac" },
+                "mid": { "path": "audio/mid.flac" },
+                "out": { "path": "audio/out.flac" },
+                "alt": { "path": "audio/alt.flac" }
+            },
+            "song": {
+                "scenes": {
+                    "a": { "asset": "s1" },
+                    "b": { "asset": "s2" }
+                },
+                "arrangement": [
+                    { "instance": "v1", "scene": "a" },
+                    { "instance": "v2", "scene": "b" }
+                ]
+            },
+            "edits": {
+                "treatments": [
+                    { "from": { "kind": "silence" }, "to": { "kind": "scene", "sceneId": "a" }, "overlapAsset": "in" },
+                    { "from": { "kind": "scene", "sceneId": "a" }, "to": { "kind": "scene", "sceneId": "b" }, "overlapAsset": "mid" },
+                    { "from": { "kind": "scene", "sceneId": "b" }, "to": { "kind": "silence" }, "overlapAsset": "out" }
+                ]
+            }
+        });
+        let good = [
+            "manifest.json",
+            "audio/in.flac",
+            "audio/s1.flac",
+            "audio/mid.flac",
+            "audio/s2.flac",
+            "audio/out.flac",
+            "audio/alt.flac",
+            "provenance.json",
+        ];
+        assert!(play_order(&manifest, &good, true).is_ok());
+
+        let bad = [
+            "manifest.json",
+            "audio/alt.flac",
+            "audio/in.flac",
+            "audio/mid.flac",
+            "audio/out.flac",
+            "audio/s1.flac",
+            "audio/s2.flac",
+            "provenance.json",
+        ];
+        assert!(matches!(
+            play_order(&manifest, &bad, true),
+            Err(Fault::Coded(Code::ArchiveNotInPlayOrder, _))
+        ));
+    }
 }
