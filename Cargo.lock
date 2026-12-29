@@ -104,6 +104,7 @@ dependencies = [
 name = "runepact-reader"
 version = "0.1.0"
 dependencies = [
+ "scriptorium-codec",
  "scriptorium-flac",
  "serde_json",
  "sha2",
@@ -114,15 +115,21 @@ name = "runepact-writer"
 version = "0.1.0"
 dependencies = [
  "runepact-reader",
+ "scriptorium-codec",
  "scriptorium-flac",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "scriptorium-flac"
+name = "scriptorium-codec"
 version = "0.3.0"
-source = "git+https://github.com/signalsandsorcery/scriptorium-audio-media?rev=f2d5139b9c338bce6f1a287b4546b2123a31b673#f2d5139b9c338bce6f1a287b4546b2123a31b673"
+source = "git+https://github.com/signalsandsorcery/scriptorium-audio-media?rev=ab687901b071626e011eb9b16ba2fa3b642a5c0c#ab687901b071626e011eb9b16ba2fa3b642a5c0c"
+
+[[package]]
+name = "scriptorium-flac"
+version = "0.3.1"
+source = "git+https://github.com/signalsandsorcery/scriptorium-audio-media?rev=ab687901b071626e011eb9b16ba2fa3b642a5c0c#ab687901b071626e011eb9b16ba2fa3b642a5c0c"
 
 [[package]]
 name = "serde"

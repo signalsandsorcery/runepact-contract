@@ -1,4 +1,4 @@
-//! A checked song: its scenes, the joins between them, and what to play for each step.
+//! A checked song: its scenes, the joins between them, optional multi-stem layers, and what to play for each step.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -6,15 +6,37 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::rules::{endpoint, field, list, object, text, whole};
+use crate::rules::{ParsedStemSpec, endpoint, field, list, object, text, whole};
 use crate::{Checked, damage};
 
 /// Frames per second of every song.
 pub const RATE: u32 = 48_000;
-/// Every song is stereo.
+/// Every primary song clip is stereo.
 pub const CHANNELS: usize = 2;
 /// The fade where a scene meets itself and its loop is not clean.
-const SEAM_FRAMES: usize = 480;
+pub(crate) const SEAM_FRAMES: usize = 480;
+
+/// Stored audio codec of an archive member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AudioCodec {
+    /// Uncompressed 16-bit PCM WAV (format version 2).
+    Wav,
+    /// Lossless 16-bit FLAC (format version 3).
+    Flac,
+    /// Quite OK Audio (~3.2 bits/sample LMS ADPCM, format version 3 with `"qoa-stems-v1"`).
+    Qoa,
+}
+
+impl AudioCodec {
+    /// Canonical lowercase codec name as written in `manifest.json`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AudioCodec::Wav => "wav",
+            AudioCodec::Flac => "flac",
+            AudioCodec::Qoa => "qoa",
+        }
+    }
+}
 
 /// Decoded audio, shared and never changed: interleaved 16-bit stereo at [`RATE`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,16 +56,60 @@ impl Clip {
     pub fn frames(&self) -> usize {
         self.0.len() / CHANNELS
     }
+
+    /// Copies up to `out_interleaved.len() / CHANNELS` stereo frames starting at `start_frame`
+    /// into `out_interleaved` as normalized `f32` samples (`sample as f32 / 32768.0`), returning
+    /// the number of stereo frames written.
+    pub fn read_frames_f32(&self, start_frame: u64, out_interleaved: &mut [f32]) -> usize {
+        let total = self.frames() as u64;
+        if start_frame >= total {
+            return 0;
+        }
+        let avail = (total - start_frame) as usize;
+        let count = avail.min(out_interleaved.len() / CHANNELS);
+        let src_start = (start_frame as usize) * CHANNELS;
+        let src = &self.0[src_start..src_start + count * CHANNELS];
+        for (dst, &sample) in out_interleaved[..count * CHANNELS].iter_mut().zip(src) {
+            *dst = f32::from(sample) * (1.0 / 32_768.0);
+        }
+        count
+    }
+}
+
+/// One discrete named and routed audio stem layer within a [`Scene`] or [`Join`] (`"multi-stem-v1"`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StemLayer {
+    /// Stable stem identifier within the scene or join (such as `"drums"` or `"ambience"`).
+    pub id: String,
+    /// Musical role (such as `"drums"`, `"bass"`, `"melody"`, `"ambience"`).
+    pub role: String,
+    /// Manifest asset identifier backing this stem.
+    pub asset_id: String,
+    /// Stored audio codec (`Flac`, `Qoa`, or `Wav`).
+    pub codec: AudioCodec,
+    /// Native channel count stored in the archive (`1` or `2`).
+    pub channels: u8,
+    /// Optional target mixer or 3D spatial bus identifier.
+    pub bus: Option<String>,
+    /// Optional ducking group identifier.
+    pub ducking_group: Option<String>,
+    /// Default trim gain in decibels (`-96.0..=24.0`).
+    pub gain_db: f64,
+    /// Whether this stem starts muted until enabled by the host game engine.
+    pub muted_by_default: bool,
+    /// Decoded stereo audio clip synchronized frame-for-frame with the parent scene or join.
+    pub clip: Clip,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-struct ParsedSceneMeta {
-    tags: Vec<String>,
-    energy: Option<f64>,
-    valence: Option<f64>,
-    beat_frames: Vec<usize>,
-    pickup_frames: usize,
-    tail_frames: usize,
+pub(crate) struct ParsedSceneMeta {
+    pub tags: Vec<String>,
+    pub energy: Option<f64>,
+    pub valence: Option<f64>,
+    pub beat_frames: Vec<usize>,
+    pub pickup_frames: usize,
+    pub tail_frames: usize,
+    pub stems: Vec<StemLayer>,
 }
 
 /// One scene of a song.
@@ -90,13 +156,27 @@ impl Scene {
     pub fn tail_frames(&self) -> usize {
         self.meta.tail_frames
     }
+
+    /// Discrete audio stem layers when `"multi-stem-v1"` is declared on the song.
+    pub fn stems(&self) -> &[StemLayer] {
+        &self.meta.stems
+    }
+
+    /// Finds a stem layer by exact `id`, or by `role` if no `id` matches.
+    pub fn stem(&self, id_or_role: &str) -> Option<&StemLayer> {
+        self.meta
+            .stems
+            .iter()
+            .find(|s| s.id == id_or_role)
+            .or_else(|| self.meta.stems.iter().find(|s| s.role == id_or_role))
+    }
 }
 
 /// One end of a join: a scene by its place in [`Song::scenes`], or silence.
 pub type Edge = Option<usize>;
 
 /// What plays between two scenes. It replaces the end of one and the start of the other.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Join {
     /// The join's own audio. Empty where a clean loop meets itself.
     pub clip: Clip,
@@ -104,6 +184,22 @@ pub struct Join {
     pub leave_at: usize,
     /// The frame the incoming scene starts at.
     pub enter_at: usize,
+    stems: Vec<StemLayer>,
+}
+
+impl Join {
+    /// Discrete audio stem layers for this join when `"multi-stem-v1"` provides transition stems.
+    pub fn stems(&self) -> &[StemLayer] {
+        &self.stems
+    }
+
+    /// Finds a join stem layer by exact `id`, or by `role` if no `id` matches.
+    pub fn stem(&self, id_or_role: &str) -> Option<&StemLayer> {
+        self.stems
+            .iter()
+            .find(|s| s.id == id_or_role)
+            .or_else(|| self.stems.iter().find(|s| s.role == id_or_role))
+    }
 }
 
 /// The passage the artist lets a listener repeat.
@@ -133,6 +229,12 @@ pub struct Step {
     pub scene: Span,
 }
 
+pub(crate) struct DecodedAsset {
+    pub clip: Clip,
+    pub codec: AudioCodec,
+    pub channels: u8,
+}
+
 /// A song that passed every check.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Song {
@@ -149,9 +251,21 @@ pub struct Song {
     /// Silence after the last exit, in frames.
     pub final_silence_frames: usize,
     joins: BTreeMap<(Edge, Edge), Join>,
+    multi_stem: bool,
+    qoa_stems: bool,
 }
 
 impl Song {
+    /// Returns `true` when the song declares `"multi-stem-v1"`.
+    pub fn has_multi_stem(&self) -> bool {
+        self.multi_stem
+    }
+
+    /// Returns `true` when the song declares `"qoa-stems-v1"`.
+    pub fn has_qoa_stems(&self) -> bool {
+        self.qoa_stems
+    }
+
     /// Indices in [`Song::scenes`] of every scene carrying `tag`.
     pub fn scenes_with_tag(&self, tag: &str) -> Vec<usize> {
         self.scenes
@@ -183,21 +297,52 @@ impl Song {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build(
         manifest: &Value,
         format_version: u8,
-        clips: &BTreeMap<String, Clip>,
+        assets: &BTreeMap<String, DecodedAsset>,
+        scene_stems: &BTreeMap<String, Vec<ParsedStemSpec>>,
+        join_stems: &BTreeMap<(Option<String>, Option<String>), Vec<ParsedStemSpec>>,
+        multi_stem: bool,
+        qoa_stems: bool,
         most: Option<u64>,
     ) -> Checked<Song> {
         let (song, edits) = (field(manifest, "song")?, field(manifest, "edits")?);
-        let clip = |asset: &str| match clips.get(asset) {
-            Some(clip) => Ok(clip.clone()),
+        let clip = |asset: &str| match assets.get(asset) {
+            Some(found) => Ok(found.clip.clone()),
             None => damage(format!("{asset} is not one of the song's assets")),
         };
+        let build_stems = |specs: Option<&Vec<ParsedStemSpec>>| -> Checked<Vec<StemLayer>> {
+            let Some(specs) = specs else {
+                return Ok(Vec::new());
+            };
+            let mut layers = Vec::with_capacity(specs.len());
+            for spec in specs {
+                let Some(found) = assets.get(&spec.asset_id) else {
+                    return damage(format!("{} is not one of the song's assets", spec.asset_id));
+                };
+                layers.push(StemLayer {
+                    id: spec.id.clone(),
+                    role: spec.role.clone(),
+                    asset_id: spec.asset_id.clone(),
+                    codec: found.codec,
+                    channels: found.channels,
+                    bus: spec.bus.clone(),
+                    ducking_group: spec.ducking_group.clone(),
+                    gain_db: spec.gain_db,
+                    muted_by_default: spec.muted_by_default,
+                    clip: found.clip.clone(),
+                });
+            }
+            Ok(layers)
+        };
+
         let mut scenes = Vec::new();
         for (id, scene) in object(song, "scenes")? {
             let clip = clip(text(scene, "asset")?)?;
-            let meta = parse_scene_meta(scene, clip.frames());
+            let mut meta = parse_scene_meta(scene, clip.frames());
+            meta.stems = build_stems(scene_stems.get(id))?;
             scenes.push(Scene {
                 id: id.clone(),
                 name: scene["displayName"].as_str().unwrap_or(id).to_owned(),
@@ -227,8 +372,13 @@ impl Song {
 
         let mut joins = BTreeMap::new();
         for row in list(edits, "treatments")? {
-            let edge = |end| endpoint(field(row, end)?)?.map(place).transpose();
-            let key = (edge("from")?, edge("to")?);
+            let raw_from = endpoint(field(row, "from")?)?;
+            let raw_to = endpoint(field(row, "to")?)?;
+            let key = (
+                raw_from.map(place).transpose()?,
+                raw_to.map(place).transpose()?,
+            );
+            let stem_key = (raw_from.map(str::to_owned), raw_to.map(str::to_owned));
             let at =
                 |trim: &str, end: usize| match list(row, trim)?.get(end).and_then(Value::as_u64) {
                     Some(frame) => Ok(frame as usize),
@@ -238,6 +388,7 @@ impl Song {
                 clip: clip(text(row, "overlapAsset")?)?,
                 leave_at: at("sourceTrim", 0)?,
                 enter_at: at("destinationTrim", 1)?,
+                stems: build_stems(join_stems.get(&stem_key))?,
             };
             if joins.insert(key, join).is_some() {
                 return damage("two joins between the same scenes");
@@ -261,6 +412,8 @@ impl Song {
             stay: None,
             final_silence_frames,
             joins,
+            multi_stem,
+            qoa_stems,
         };
         if let Some(place) = stay_place {
             built.stay = Some(Stay {
@@ -304,11 +457,11 @@ impl Song {
     }
 }
 
-fn frame(value: &Value) -> Option<usize> {
+pub(crate) fn frame_usize(value: &Value) -> Option<usize> {
     usize::try_from(value.as_u64()?).ok()
 }
 
-fn parse_scene_meta(scene: &Value, max_frames: usize) -> ParsedSceneMeta {
+pub(crate) fn parse_scene_meta(scene: &Value, max_frames: usize) -> ParsedSceneMeta {
     let unit = |key: &str| {
         scene
             .get(key)
@@ -332,7 +485,7 @@ fn parse_scene_meta(scene: &Value, max_frames: usize) -> ParsedSceneMeta {
         .map(|arr| {
             let mut frames: Vec<usize> = arr
                 .iter()
-                .filter_map(frame)
+                .filter_map(frame_usize)
                 .filter(|&f| f <= max_frames)
                 .collect();
             frames.sort_unstable();
@@ -342,12 +495,12 @@ fn parse_scene_meta(scene: &Value, max_frames: usize) -> ParsedSceneMeta {
         .unwrap_or_default();
     let pickup_frames = scene
         .get("pickupFrames")
-        .and_then(frame)
+        .and_then(frame_usize)
         .unwrap_or(0)
         .min(max_frames);
     let tail_frames = scene
         .get("tailFrames")
-        .and_then(frame)
+        .and_then(frame_usize)
         .unwrap_or(0)
         .min(max_frames);
     ParsedSceneMeta {
@@ -357,13 +510,14 @@ fn parse_scene_meta(scene: &Value, max_frames: usize) -> ParsedSceneMeta {
         beat_frames,
         pickup_frames,
         tail_frames,
+        stems: Vec::new(),
     }
 }
 
-fn stay_frames(stay: &Value) -> Checked<Range<usize>> {
+pub(crate) fn stay_frames(stay: &Value) -> Checked<Range<usize>> {
     match list(stay, "localFrames")?.as_slice() {
         // Not cut to a smaller `usize`: a frame past its range would name another one.
-        [first, end] => match (frame(first), frame(end)) {
+        [first, end] => match (frame_usize(first), frame_usize(end)) {
             (Some(first), Some(end)) if first < end => Ok(first..end),
             _ => damage("the Stay's frames do not rise"),
         },
@@ -395,6 +549,7 @@ fn seam(clip: &Clip) -> Join {
             clip: Clip::new(Arc::from([])),
             leave_at: frames,
             enter_at: 0,
+            stems: Vec::new(),
         };
     }
     let end = SEAM_FRAMES as i64 - 1;
@@ -409,6 +564,7 @@ fn seam(clip: &Clip) -> Join {
         clip: Clip::new(faded.collect()),
         leave_at: frames - SEAM_FRAMES,
         enter_at: SEAM_FRAMES,
+        stems: Vec::new(),
     }
 }
 

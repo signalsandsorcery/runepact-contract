@@ -35,12 +35,13 @@ mod zip;
 #[doc = include_str!("../../../README.md")]
 struct Readme;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
 
-pub use runepact_reader::{CHANNELS, Edge, RATE, Refusal};
+pub use runepact_reader::{AudioCodec, CHANNELS, Edge, MULTI_STEM_V1, QOA_STEMS_V1, RATE, Refusal};
 use runepact_reader::{Limits, open_with};
+use scriptorium_codec::qoa;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -155,6 +156,67 @@ pub struct SongMeta<'a> {
     pub vendor: Option<Value>,
     /// Optional per-scene metadata aligned by index with [`Song::scenes`].
     pub scenes: &'a [SceneMeta<'a>],
+}
+
+/// Encoding codec choice for audio members written into a `.sasplay` archive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AudioFormat {
+    /// Lossless 16-bit FLAC (baseline v3 format).
+    #[default]
+    Flac,
+    /// Quite OK Audio (~3.2 bits/sample LMS ADPCM, declares `"qoa-stems-v1"`).
+    Qoa,
+}
+
+impl AudioFormat {
+    fn codec_str(self) -> &'static str {
+        match self {
+            AudioFormat::Flac => "flac",
+            AudioFormat::Qoa => "qoa",
+        }
+    }
+
+    fn ext(self) -> &'static str {
+        match self {
+            AudioFormat::Flac => "flac",
+            AudioFormat::Qoa => "qoa",
+        }
+    }
+}
+
+/// One discrete named and routed stem audio layer within a [`Scene`] or [`Join`] (`"multi-stem-v1"`).
+#[derive(Clone, Debug)]
+pub struct Stem<'a> {
+    /// Stable stem identifier within the scene or join (`1..=24` lowercase ASCII letters, digits, hyphens).
+    pub id: &'a str,
+    /// Musical role (such as `"drums"`, `"bass"`, `"melody"`, `"ambience"`).
+    pub role: &'a str,
+    /// Optional target mixer or 3D spatial bus identifier.
+    pub bus: Option<&'a str>,
+    /// Optional ducking group identifier.
+    pub ducking_group: Option<&'a str>,
+    /// Default trim gain in decibels (`-96.0..=24.0`).
+    pub gain_db: f64,
+    /// Whether this stem starts muted until enabled by the host game engine.
+    pub muted_by_default: bool,
+    /// Encoding format for this stem (`Flac` or `Qoa`).
+    pub codec: AudioFormat,
+    /// Interleaved stereo 16-bit PCM samples at [`RATE`], matching the parent scene or join frame count.
+    pub samples: &'a [i16],
+}
+
+/// Extended multi-stem, QOA codec, and scene metadata options for [`write_extended`].
+#[derive(Clone, Debug, Default)]
+pub struct WriteOptions<'a> {
+    /// Optional forward-compatible scene/song metadata.
+    pub meta: SongMeta<'a>,
+    /// Encoding format for primary scene and join clips (`Flac` by default; `Qoa` declares `"qoa-stems-v1"`).
+    pub primary_codec: AudioFormat,
+    /// Optional per-scene discrete stem slices aligned by index with [`Song::scenes`].
+    /// Any non-empty stem slice declares `"multi-stem-v1"`.
+    pub scene_stems: &'a [&'a [Stem<'a>]],
+    /// Optional per-join discrete stem slices keyed by `(from, to)` edges.
+    pub join_stems: &'a [(Edge, Edge, &'a [Stem<'a>])],
 }
 
 /// Why a song was not written.
@@ -466,7 +528,19 @@ pub fn write(song: &Song<'_>) -> Result<Vec<u8>, Error> {
 
 /// Writes the song with optional third-party scene tags, energy axes, beat grids, and vendor conditioning metadata.
 pub fn write_with_meta(song: &Song<'_>, meta: &SongMeta<'_>) -> Result<Vec<u8>, Error> {
+    write_extended(
+        song,
+        &WriteOptions {
+            meta: meta.clone(),
+            ..WriteOptions::default()
+        },
+    )
+}
+
+/// Writes the song with optional `"multi-stem-v1"` discrete routed stem layers and `"qoa-stems-v1"` QOA encoding.
+pub fn write_extended(song: &Song<'_>, options: &WriteOptions<'_>) -> Result<Vec<u8>, Error> {
     check(song)?;
+    let meta = &options.meta;
     if !meta.scenes.is_empty() && meta.scenes.len() != song.scenes.len() {
         return invalid(format!(
             "scene metadata has {} entries for {} scenes",
@@ -474,50 +548,135 @@ pub fn write_with_meta(song: &Song<'_>, meta: &SongMeta<'_>) -> Result<Vec<u8>, 
             song.scenes.len()
         ));
     }
+    if !options.scene_stems.is_empty() && options.scene_stems.len() != song.scenes.len() {
+        return invalid(format!(
+            "scene_stems has {} entries for {} scenes",
+            options.scene_stems.len(),
+            song.scenes.len()
+        ));
+    }
+
     let joins = joins(song)?;
     let large = is_large(song, &joins)?;
+    let mut uses_multi_stem = false;
+    let mut uses_qoa = options.primary_codec == AudioFormat::Qoa;
 
-    let mut sounds: Vec<(String, &[i16])> = Vec::new();
+    let mut sounds: Vec<(String, AudioFormat, &[i16])> = Vec::new();
     for scene in &song.scenes {
-        sounds.push((clip(scene), scene.samples));
+        sounds.push((clip(scene), options.primary_codec, scene.samples));
     }
     for join in &joins {
-        sounds.push((join.id.clone(), &join.samples));
+        sounds.push((join.id.clone(), options.primary_codec, &join.samples));
     }
+
+    let mut scene_stem_json: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
+    for (scene_idx, &stems) in options.scene_stems.iter().enumerate() {
+        if stems.is_empty() {
+            continue;
+        }
+        uses_multi_stem = true;
+        let expected_samples = song.scenes[scene_idx].samples.len();
+        let rows = validate_and_collect_stems(
+            &format!("scene '{}'", song.scenes[scene_idx].id),
+            &format!("stem-{}", song.scenes[scene_idx].id),
+            stems,
+            expected_samples,
+            &mut uses_qoa,
+            &mut sounds,
+        )?;
+        scene_stem_json.insert(scene_idx, rows);
+    }
+
+    let mut join_stem_json: BTreeMap<(Edge, Edge), Vec<Value>> = BTreeMap::new();
+    for &(from, to, stems) in options.join_stems {
+        let Some(placed) = find(&joins, from, to) else {
+            return invalid(format!(
+                "join_stems references unknown join {from:?} -> {to:?}"
+            ));
+        };
+        if stems.is_empty() {
+            return invalid(format!("join_stems for {} must not be empty", placed.id));
+        }
+        if join_stem_json.contains_key(&(from, to)) {
+            return invalid(format!("duplicate join_stems entry for {}", placed.id));
+        }
+        uses_multi_stem = true;
+        let rows = validate_and_collect_stems(
+            &format!("join '{}'", placed.id),
+            &format!("join-stem-{}", placed.id),
+            stems,
+            placed.samples.len(),
+            &mut uses_qoa,
+            &mut sounds,
+        )?;
+        join_stem_json.insert((from, to), rows);
+    }
+
     let (mut assets, mut members) = (Map::new(), BTreeMap::new());
-    for (id, samples) in sounds {
-        let bytes = encode(&id, samples)?;
+    let mut path_by_id: BTreeMap<String, String> = BTreeMap::new();
+    for (id, codec, samples) in sounds {
+        let member_path = path(&id, codec);
+        let bytes = encode(&id, codec, samples)?;
         let mut pin = json!({
-            "codec": "flac",
+            "codec": codec.codec_str(),
             "frames": samples.len() / CHANNELS,
-            "path": path(&id),
+            "path": member_path,
             "sha256": hex(&bytes),
         });
         if large {
-            pin["chunks"] = chunks(&id, &bytes)?;
+            pin["chunks"] = chunks(&id, codec, &bytes)?;
         }
         if assets.insert(id.clone(), pin).is_some() {
             return invalid(format!(
-                "two sounds of the song would both be called {id}: give one of its scenes another id"
+                "two sounds of the song would both be called {id}: give one of its scenes or stems another id"
             ));
         }
+        path_by_id.insert(id.clone(), member_path);
         members.insert(id, bytes);
     }
 
-    let raw = manifest(song, meta, &joins, large, assets).to_string();
-    // As they are first heard, so that a player that is still loading can start; then the rest by name.
-    let mut order = Vec::new();
+    let raw = manifest(
+        song,
+        meta,
+        &joins,
+        large,
+        uses_multi_stem,
+        uses_qoa,
+        &scene_stem_json,
+        &join_stem_json,
+        assets,
+    )
+    .to_string();
+
+    // As they are first heard, so that a player that is still loading can start; then the rest sorted by archive path.
+    let mut route_ids = Vec::new();
+    let mut seen_ids = BTreeSet::new();
     let mut before = None;
     for after in song.order.iter().copied().map(Some).chain([None]) {
-        order.extend(find(&joins, before, after).map(|join| join.id.clone()));
-        order.extend(after.map(|scene| clip(&song.scenes[scene])));
+        if let Some(join) = find(&joins, before, after)
+            && seen_ids.insert(join.id.clone())
+        {
+            route_ids.push(join.id.clone());
+        }
+        if let Some(scene) = after {
+            let cid = clip(&song.scenes[scene]);
+            if seen_ids.insert(cid.clone()) {
+                route_ids.push(cid);
+            }
+        }
         before = after;
     }
-    order.extend(members.keys().cloned());
+    let mut remaining_ids: Vec<String> = members
+        .keys()
+        .filter(|id| !seen_ids.contains(*id))
+        .cloned()
+        .collect();
+    remaining_ids.sort_by(|a, b| path_by_id[a].cmp(&path_by_id[b]));
+
     let mut files = vec![("manifest.json".to_owned(), raw.into_bytes())];
-    for id in order {
+    for id in route_ids.into_iter().chain(remaining_ids) {
         if let Some(bytes) = members.remove(&id) {
-            files.push((path(&id), bytes));
+            files.push((path_by_id.remove(&id).expect("path exists"), bytes));
         }
     }
     let files: Vec<_> = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
@@ -536,15 +695,95 @@ pub fn write_with_meta(song: &Song<'_>, meta: &SongMeta<'_>) -> Result<Vec<u8>, 
     }
 }
 
+fn valid_id(id: &str) -> bool {
+    (1..=ID_BYTES).contains(&id.len())
+        && id != "silence"
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn validate_and_collect_stems<'a>(
+    owner: &str,
+    asset_prefix: &str,
+    stems: &'a [Stem<'a>],
+    expected_samples: usize,
+    uses_qoa: &mut bool,
+    sounds: &mut Vec<(String, AudioFormat, &'a [i16])>,
+) -> Result<Vec<Value>, Error> {
+    let mut seen = BTreeSet::new();
+    let mut rows = Vec::with_capacity(stems.len());
+    for stem in stems {
+        if !valid_id(stem.id) {
+            return invalid(format!(
+                "{owner}: {:?} is not a valid stem id (1 to {ID_BYTES} lowercase letters, digits and hyphens)",
+                stem.id
+            ));
+        }
+        if !seen.insert(stem.id) {
+            return invalid(format!("{owner}: duplicate stem id '{}'", stem.id));
+        }
+        if stem.role.is_empty() {
+            return invalid(format!(
+                "{owner}: stem '{}' role must not be empty",
+                stem.id
+            ));
+        }
+        if stem.samples.len() != expected_samples {
+            return invalid(format!(
+                "{owner}: stem '{}' has {} frames, expected {}",
+                stem.id,
+                stem.samples.len() / CHANNELS,
+                expected_samples / CHANNELS
+            ));
+        }
+        if stem.bus.is_some_and(str::is_empty) {
+            return invalid(format!(
+                "{owner}: stem '{}' bus must not be empty when set",
+                stem.id
+            ));
+        }
+        if stem.ducking_group.is_some_and(str::is_empty) {
+            return invalid(format!(
+                "{owner}: stem '{}' ducking_group must not be empty when set",
+                stem.id
+            ));
+        }
+        if !stem.gain_db.is_finite() || !(-96.0..=24.0).contains(&stem.gain_db) {
+            return invalid(format!(
+                "{owner}: stem '{}' gain_db must be finite and in -96.0..=24.0",
+                stem.id
+            ));
+        }
+        if stem.codec == AudioFormat::Qoa {
+            *uses_qoa = true;
+        }
+        let asset_id = format!("{asset_prefix}-{}", stem.id);
+        sounds.push((asset_id.clone(), stem.codec, stem.samples));
+
+        let mut obj = Map::new();
+        obj.insert("id".into(), json!(stem.id));
+        obj.insert("role".into(), json!(stem.role));
+        obj.insert("asset".into(), json!(asset_id));
+        if let Some(bus) = stem.bus {
+            obj.insert("bus".into(), json!(bus));
+        }
+        if let Some(group) = stem.ducking_group {
+            obj.insert("duckingGroup".into(), json!(group));
+        }
+        if stem.gain_db != 0.0 {
+            obj.insert("gainDb".into(), json!(stem.gain_db));
+        }
+        if stem.muted_by_default {
+            obj.insert("mutedByDefault".into(), json!(true));
+        }
+        rows.push(Value::Object(obj));
+    }
+    Ok(rows)
+}
+
 /// What the reader does not ask, and other players do.
 fn check(song: &Song<'_>) -> Result<(), Error> {
-    let good = |id: &str| {
-        (1..=ID_BYTES).contains(&id.len())
-            && id != "silence"
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    };
     if !(1..=MOST_SCENES).contains(&song.scenes.len()) {
         return invalid(format!(
             "a song has 1 to {MOST_SCENES} scenes, not {}",
@@ -552,7 +791,7 @@ fn check(song: &Song<'_>) -> Result<(), Error> {
         ));
     }
     for id in song.scenes.iter().map(|scene| scene.id).chain([song.id]) {
-        if !good(id) {
+        if !valid_id(id) {
             return invalid(format!(
                 "{id:?} is not an id: 1 to {ID_BYTES} lowercase letters, digits and hyphens, and not silence"
             ));
@@ -733,8 +972,8 @@ fn clip(scene: &Scene<'_>) -> String {
     format!("clip-{}", scene.id)
 }
 
-fn path(asset: &str) -> String {
-    format!("audio/{asset}.flac")
+fn path(asset: &str, codec: AudioFormat) -> String {
+    format!("audio/{asset}.{}", codec.ext())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -742,37 +981,98 @@ fn hex(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn encode(id: &str, samples: &[i16]) -> Result<Vec<u8>, Error> {
-    let wide: Vec<i32> = samples.iter().map(|&sample| i32::from(sample)).collect();
-    scriptorium_flac::encode_stereo(&wide, RATE, 16, BLOCK)
-        .or_else(|error| invalid(format!("{id}: {error}")))
-}
-
-/// Runs of whole FLAC blocks, each with its checksum, its first sample and its bytes.
-fn chunks(id: &str, flac: &[u8]) -> Result<Value, Error> {
-    let (_, blocks) =
-        scriptorium_flac::index_flac(flac).or_else(|error| invalid(format!("{id}: {error}")))?;
-    // The first run has the header too.
-    let (mut rows, mut from, mut first) = (Vec::new(), 0, 0);
-    for (at, block) in blocks.iter().enumerate() {
-        let end = block.byte_offset + block.byte_len;
-        let full = blocks.get(at + 1).is_none_or(|next| {
-            next.byte_offset + next.byte_len - from > CHUNK_BYTES || at + 1 - first == CHUNK_BLOCKS
-        });
-        if full {
-            let start = blocks[first].sample_offset;
-            rows.push(json!([hex(&flac[from..end]), start, end - from]));
-            (from, first) = (end, at + 1);
+fn encode(id: &str, codec: AudioFormat, samples: &[i16]) -> Result<Vec<u8>, Error> {
+    match codec {
+        AudioFormat::Flac => {
+            let wide: Vec<i32> = samples.iter().map(|&sample| i32::from(sample)).collect();
+            scriptorium_flac::encode_stereo(&wide, RATE, 16, BLOCK)
+                .or_else(|error| invalid(format!("{id}: {error}")))
+        }
+        AudioFormat::Qoa => {
+            let frames = samples.len() / CHANNELS;
+            let mut left = Vec::with_capacity(frames);
+            let mut right = Vec::with_capacity(frames);
+            for pair in samples.as_chunks::<CHANNELS>().0 {
+                left.push(f32::from(pair[0]) * (1.0 / 32_768.0));
+                right.push(f32::from(pair[1]) * (1.0 / 32_768.0));
+            }
+            qoa::encode_qoa(&[&left, &right], RATE)
+                .or_else(|error| invalid(format!("{id}: {error}")))
         }
     }
-    Ok(rows.into())
 }
 
+/// Runs of whole blocks (FLAC 4096-sample blocks or QOA 5120-sample frames), each with its checksum,
+/// its first sample and its bytes.
+fn chunks(id: &str, codec: AudioFormat, encoded: &[u8]) -> Result<Value, Error> {
+    match codec {
+        AudioFormat::Flac => {
+            let (_, blocks) = scriptorium_flac::index_flac(encoded)
+                .or_else(|error| invalid(format!("{id}: {error}")))?;
+            // The first run has the header too.
+            let (mut rows, mut from, mut first) = (Vec::new(), 0, 0);
+            for (at, block) in blocks.iter().enumerate() {
+                let end = block.byte_offset + block.byte_len;
+                let full = blocks.get(at + 1).is_none_or(|next| {
+                    next.byte_offset + next.byte_len - from > CHUNK_BYTES
+                        || at + 1 - first == CHUNK_BLOCKS
+                });
+                if full {
+                    let start = blocks[first].sample_offset;
+                    rows.push(json!([hex(&encoded[from..end]), start, end - from]));
+                    (from, first) = (end, at + 1);
+                }
+            }
+            Ok(rows.into())
+        }
+        AudioFormat::Qoa => {
+            let mut qoa_blocks: Vec<(u64, usize, usize)> = Vec::new();
+            let mut pos = 8usize;
+            let mut sample_offset = 0u64;
+            while pos < encoded.len() {
+                if pos + 8 > encoded.len() {
+                    return invalid(format!("{id}: truncated QOA frame header"));
+                }
+                let frame_samples =
+                    u64::from(u16::from_be_bytes([encoded[pos + 4], encoded[pos + 5]]));
+                let frame_size =
+                    usize::from(u16::from_be_bytes([encoded[pos + 6], encoded[pos + 7]]));
+                if frame_size == 0 || pos + frame_size > encoded.len() {
+                    return invalid(format!("{id}: invalid QOA frame size"));
+                }
+                qoa_blocks.push((sample_offset, pos, frame_size));
+                pos += frame_size;
+                sample_offset += frame_samples;
+            }
+            let (mut rows, mut from, mut first) = (Vec::new(), 0usize, 0usize);
+            for (at, &(_, byte_offset, byte_len)) in qoa_blocks.iter().enumerate() {
+                let end = byte_offset + byte_len;
+                let full = qoa_blocks
+                    .get(at + 1)
+                    .is_none_or(|&(_, next_off, next_len)| {
+                        next_off + next_len - from > CHUNK_BYTES || at + 1 - first == CHUNK_BLOCKS
+                    });
+                if full {
+                    let start = qoa_blocks[first].0;
+                    rows.push(json!([hex(&encoded[from..end]), start, end - from]));
+                    (from, first) = (end, at + 1);
+                }
+            }
+            Ok(rows.into())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn manifest(
     song: &Song<'_>,
     meta: &SongMeta<'_>,
     joins: &[Placed],
     large: bool,
+    uses_multi_stem: bool,
+    uses_qoa: bool,
+    scene_stem_json: &BTreeMap<usize, Vec<Value>>,
+    join_stem_json: &BTreeMap<(Edge, Edge), Vec<Value>>,
     assets: Map<String, Value>,
 ) -> Value {
     let side = |edge: Edge| match edge {
@@ -799,6 +1099,12 @@ fn manifest(
     if large {
         features.push("large-archive-v1");
     }
+    if uses_multi_stem {
+        features.push(MULTI_STEM_V1);
+    }
+    if uses_qoa {
+        features.push(QOA_STEMS_V1);
+    }
 
     let scenes: Map<String, Value> = (song.scenes.iter().enumerate())
         .map(|(index, scene)| {
@@ -808,8 +1114,8 @@ fn manifest(
                 "displayName": scene.name,
                 "lengthTicks": ticks(scene).unwrap_or(0),
             });
+            let obj = row.as_object_mut().expect("scene row is an object");
             if let Some(extra) = meta.scenes.get(index) {
-                let obj = row.as_object_mut().expect("scene row is an object");
                 if !extra.tags.is_empty() {
                     obj.insert("tags".into(), json!(extra.tags));
                 }
@@ -832,6 +1138,9 @@ fn manifest(
                     obj.insert("vendor".into(), vendor.clone());
                 }
             }
+            if let Some(stems) = scene_stem_json.get(&index) {
+                obj.insert("stems".into(), json!(stems));
+            }
             (scene.id.to_owned(), row)
         })
         .collect();
@@ -851,7 +1160,7 @@ fn manifest(
     let treatments: Vec<Value> = (joins.iter())
         .map(|join| {
             let end = (join.from).map(|scene| song.scenes[scene].samples.len() / CHANNELS);
-            json!({
+            let mut row = json!({
                 "kind": "fade",
                 "from": side(join.from),
                 "to": side(join.to),
@@ -860,7 +1169,13 @@ fn manifest(
                 "destinationAsset": asset(join.to),
                 "sourceTrim": end.map_or([0, 0], |end| [end - join.trim, end]),
                 "destinationTrim": [0, join.to.map_or(0, |_| join.trim)],
-            })
+            });
+            if let Some(stems) = join_stem_json.get(&(join.from, join.to)) {
+                row.as_object_mut()
+                    .expect("treatment row is an object")
+                    .insert("stems".into(), json!(stems));
+            }
+            row
         })
         .collect();
 

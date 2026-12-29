@@ -7,7 +7,10 @@
 
 use std::path::PathBuf;
 
-use runepact_reader::{Edge, Limits, Song, Span, open, open_with};
+use runepact_reader::{
+    CHANNELS, Edge, Limits, Refusal, Song, Span, StreamingSong, open, open_streaming,
+    open_streaming_with, open_with,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -207,5 +210,167 @@ fn damage_anywhere_is_refused_without_a_panic() {
                 );
             }
         }
+    }
+}
+
+fn stream_range_into_digest<R: runepact_reader::ReadAt>(
+    song: &mut StreamingSong<R>,
+    entry_index: usize,
+    frames: std::ops::Range<usize>,
+    digest: &mut Sha256,
+) -> Result<(), Refusal> {
+    let mut cursor = frames.start as u64;
+    let end = frames.end as u64;
+    let mut buf = [0.0f32; 1024 * CHANNELS];
+    while cursor < end {
+        let take = ((end - cursor) as usize).min(1024);
+        let n = song.read_audio_frames(entry_index, cursor, &mut buf[..take * CHANNELS])?;
+        assert!(n > 0);
+        for &f in &buf[..n * CHANNELS] {
+            let s = (f * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16;
+            digest.update(s.to_le_bytes());
+        }
+        cursor += n as u64;
+    }
+    Ok(())
+}
+
+fn stream_join_into_digest<R: runepact_reader::ReadAt>(
+    song: &mut StreamingSong<R>,
+    from: Edge,
+    to: Edge,
+    join_frames: u64,
+    digest: &mut Sha256,
+) -> Result<(), Refusal> {
+    let mut cursor = 0u64;
+    let mut buf = [0.0f32; 1024 * CHANNELS];
+    while cursor < join_frames {
+        let take = ((join_frames - cursor) as usize).min(1024);
+        let n = song.read_join_frames(from, to, cursor, &mut buf[..take * CHANNELS])?;
+        assert!(n > 0);
+        for &f in &buf[..n * CHANNELS] {
+            let s = (f * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16;
+            digest.update(s.to_le_bytes());
+        }
+        cursor += n as u64;
+    }
+    Ok(())
+}
+
+fn streaming_route<R: runepact_reader::ReadAt>(
+    song: &mut StreamingSong<R>,
+    steps: usize,
+    stop: bool,
+) -> Result<Vec<(String, String, String)>, Refusal> {
+    let (mut chain, mut before, mut rows) = (String::new(), None as Edge, Vec::new());
+    let mut push = |scene: &str, digest: Sha256| {
+        let digest = hex(digest.finalize());
+        chain = hex(Sha256::digest(format!("{chain}{digest}")));
+        rows.push((scene.to_owned(), digest, chain.clone()));
+    };
+    let order = song.order().to_vec();
+    for number in 0..steps {
+        let scene = order[number % order.len()];
+        let after = (!(stop && number + 1 == steps)).then(|| order[(number + 1) % order.len()]);
+        let into = song.join(before, Some(scene)).unwrap();
+        let join_frames = into.frames;
+        let enter_at = into.enter_at;
+        let leave_at = song.join(Some(scene), after).unwrap().leave_at;
+        let scene_entry = song.scenes()[scene].entry_index;
+        let scene_id = song.scenes()[scene].id.clone();
+
+        let mut digest = Sha256::new();
+        stream_join_into_digest(song, before, Some(scene), join_frames, &mut digest)?;
+        stream_range_into_digest(song, scene_entry, enter_at..leave_at, &mut digest)?;
+        push(&scene_id, digest);
+        before = Some(scene);
+    }
+    if stop {
+        let exit_frames = song.join(before, None).unwrap().frames;
+        let mut digest = Sha256::new();
+        stream_join_into_digest(song, before, None, exit_frames, &mut digest)?;
+        push("silence", digest);
+    }
+    Ok(rows)
+}
+
+fn stream_all_entries_check<R: runepact_reader::ReadAt>(
+    song: &mut StreamingSong<R>,
+) -> Result<(), Refusal> {
+    let count = song.entries().len();
+    let mut buf = [0.0f32; 2048 * CHANNELS];
+    for idx in 0..count {
+        let total = song.entries()[idx].frames;
+        let mut pos = 0u64;
+        while pos < total {
+            let n = song.read_audio_frames(idx, pos, &mut buf)?;
+            if n == 0 {
+                break;
+            }
+            pos += n as u64;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs the conformance kit in SASPLAY_KIT"]
+fn streaming_reader_plays_or_is_refused_as_the_kit_says() {
+    let (folder, expected_root) = expected();
+    let songs = expected_root["songs"].as_array().unwrap();
+    let mut wrong = Vec::new();
+    for song in songs {
+        let file = song["file"].as_str().unwrap();
+        let bytes = std::fs::read(folder.join(file)).unwrap();
+        let outcome: Result<(_, _), Refusal> = (|| {
+            let mut opened = open_streaming(&bytes[..], 256 * 1024)?;
+            stream_all_entries_check(&mut opened)?;
+            assert!(opened.cache_bytes() <= 256 * 1024);
+            let r6 = streaming_route(&mut opened, 6, false)?;
+            let r3 = streaming_route(&mut opened, 3, true)?;
+            assert!(opened.cache_bytes() <= 256 * 1024);
+            Ok((opened.format_version(), (r6, r3)))
+        })();
+        match (song["expect"].as_str().unwrap(), outcome) {
+            ("play", Ok((ver, (r6, r3)))) => {
+                assert_eq!(u64::from(ver), song["formatVersion"].as_u64().unwrap());
+                assert_eq!(r6, expected_route(&song["route"]), "{file}");
+                assert_eq!(r3, expected_route(&song["stoppedRoute"]), "{file} stopped");
+            }
+            (code, Err(refusal)) if refusal.code.is_some_and(|found| found.as_str() == code) => {}
+            (exp, Ok(_)) => wrong.push(format!("{file}: expected {exp}, played")),
+            (exp, Err(refusal)) => wrong.push(format!("{file}: expected {exp}, got {refusal}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    let none = Limits {
+        stored_bytes: u64::MAX,
+        member_bytes: u64::MAX,
+        decoded_frames: u64::MAX,
+        scenes: u64::MAX,
+    };
+    for row in expected_root["limits"].as_array().unwrap() {
+        let bytes = std::fs::read(folder.join(row["file"].as_str().unwrap())).unwrap();
+        let name = row["limit"].as_str().unwrap();
+        let within = |value: u64| {
+            let mut limits = none;
+            *match name {
+                "storedBytes" => &mut limits.stored_bytes,
+                "memberBytes" => &mut limits.member_bytes,
+                "decodedFrames" => &mut limits.decoded_frames,
+                "scenes" => &mut limits.scenes,
+                other => panic!("unknown limit {other}"),
+            } = value;
+            open_streaming_with(&bytes[..], 128 * 1024, &limits)
+        };
+        let has = row["songHas"].as_u64().unwrap();
+        assert!(within(has).is_ok(), "{row}");
+        let refusal = within(has - 1).unwrap_err();
+        assert_eq!(
+            refusal.code.map(|c| c.as_str()),
+            row["oneBelow"]["expect"].as_str(),
+            "{row}"
+        );
     }
 }

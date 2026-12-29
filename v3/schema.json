@@ -46,14 +46,21 @@
           "one-sided-fades-v1",
           "flac-members-v1",
           "generated-entrances-v1",
-          "large-archive-v1"
+          "large-archive-v1",
+          "multi-stem-v1",
+          "qoa-stems-v1"
         ]
       },
       "allOf": [
         { "contains": { "const": "artist-stay-v1" } },
         { "contains": { "const": "edited-transitions-v1" } },
         { "contains": { "const": "one-sided-fades-v1" } },
-        { "contains": { "const": "flac-members-v1" } }
+        {
+          "anyOf": [
+            { "contains": { "const": "flac-members-v1" } },
+            { "contains": { "const": "qoa-stems-v1" } }
+          ]
+        }
       ]
     },
     "song": {
@@ -109,8 +116,8 @@
                 "minimum": 0
               },
               "stems": {
-                "description": "Optional baked role-stem mix descriptors (drums, bass, harmony, lead, vocals, ambience).",
-                "type": "object"
+                "description": "Optional discrete named/routed audio stem layers when multi-stem-v1 is declared.",
+                "$ref": "#/$defs/stemCollection"
               },
               "vendor": {
                 "description": "Optional vendor-specific generator conditioning metadata.",
@@ -309,19 +316,51 @@
       "type": "array",
       "prefixItems": [
         { "$ref": "#/$defs/sha256" },
-        { "type": "integer", "minimum": 0, "multipleOf": 4096 },
+        { "type": "integer", "minimum": 0 },
         { "type": "integer", "minimum": 1, "maximum": 1048576 }
       ],
       "minItems": 3,
       "maxItems": 3
     },
+    "stemLayer": {
+      "type": "object",
+      "required": ["asset"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "minLength": 1 },
+        "asset": { "type": "string", "minLength": 1 },
+        "bus": { "type": "string", "minLength": 1 },
+        "duckingGroup": { "type": "string", "minLength": 1 },
+        "gainDb": { "type": "number", "minimum": -96, "maximum": 24 },
+        "mutedByDefault": { "type": "boolean" }
+      }
+    },
+    "stemCollection": {
+      "oneOf": [
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "allOf": [
+              { "$ref": "#/$defs/stemLayer" },
+              { "required": ["id"] }
+            ]
+          }
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/stemLayer" }
+        }
+      ]
+    },
     "assetPin": {
       "type": "object",
       "required": ["codec", "frames", "path", "sha256"],
       "properties": {
-        "codec": { "const": "flac" },
+        "codec": { "type": "string", "enum": ["flac", "qoa"] },
         "frames": { "type": "integer", "minimum": 1, "maximum": 5760000 },
-        "path": { "type": "string", "pattern": "\\.flac$" },
+        "path": { "type": "string", "pattern": "\\.(flac|qoa)$" },
         "sha256": { "$ref": "#/$defs/sha256" },
         "chunks": {
           "type": "array",
@@ -349,7 +388,8 @@
         "sourceAsset": { "type": ["string", "null"] },
         "destinationAsset": { "type": ["string", "null"] },
         "sourceTrim": { "$ref": "#/$defs/framePair" },
-        "destinationTrim": { "$ref": "#/$defs/framePair" }
+        "destinationTrim": { "$ref": "#/$defs/framePair" },
+        "stems": { "$ref": "#/$defs/stemCollection" }
       }
     },
     "binding": {

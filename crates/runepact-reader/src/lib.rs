@@ -1,10 +1,15 @@
 //! Reads a `.sasplay` song, format versions 2 and 3: the archive, its rules and its audio.
 //!
-//! [`open`] checks everything before it returns: the archive's layout, every hash, the manifest's fixed values, the
-//! joins between scenes and each audio member's decode. A song it returns can be played without another check. A song
-//! it refuses names one [`Code`]; the codes are the contract between readers, the messages are for logs.
+//! [`open`] (also available as [`read`]) checks everything before it returns: the archive's layout, every hash, the
+//! manifest's fixed values, the joins between scenes and each audio member's decode. A song it returns can be played
+//! without another check. A song it refuses names one [`Code`]; the codes are the contract between readers, the
+//! messages are for logs.
 //!
-//! How large a song may be is the player's choice, not the format's: [`open_with`] takes [`Limits`].
+//! For mobile, console and pak-file playback without holding the archive or full decoded audio in memory,
+//! [`open_streaming`] opens any random-access [`ReadAt`] source with a bounded-RAM LRU decoded-block cache.
+//!
+//! How large a song may be is the player's choice, not the format's: [`open_with`] and [`open_streaming_with`] take
+//! [`Limits`].
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 #![deny(clippy::print_stderr, clippy::print_stdout)]
@@ -12,10 +17,20 @@
 mod archive;
 mod rules;
 mod song;
+mod streaming;
+mod vfs;
 
 use std::fmt;
 
-pub use song::{CHANNELS, Clip, Edge, Join, RATE, Scene, Song, Span, Stay, Step};
+pub use rules::{MULTI_STEM_V1, QOA_STEMS_V1};
+pub use song::{
+    AudioCodec, CHANNELS, Clip, Edge, Join, RATE, Scene, Song, Span, Stay, StemLayer, Step,
+};
+pub use streaming::{
+    AudioEntryInfo, EntryRef, StreamingJoin, StreamingScene, StreamingSong, StreamingStemLayer,
+    open_streaming, open_streaming_lazy, open_streaming_lazy_with, open_streaming_with,
+};
+pub use vfs::{CallbackReadAt, ReadAt, ReadAtError};
 
 macro_rules! codes {
     ($($(#[$doc:meta])* $name:ident = $text:literal,)*) => {
@@ -58,8 +73,14 @@ codes! {
     MemberHashMismatch = "MEMBER_HASH_MISMATCH",
     /// The song leaves out a feature its version always lists.
     MissingRequiredFeature = "MISSING_REQUIRED_FEATURE",
+    /// A `"multi-stem-v1"` stem descriptor breaks its routing, asset, or frame-alignment rules.
+    MultiStemInvalid = "MULTI_STEM_INVALID",
     /// A provenance record breaks its rules.
     ProvenanceInvalid = "PROVENANCE_INVALID",
+    /// A QOA member's audio payload is truncated or damaged.
+    QoaDecodeMismatch = "QOA_DECODE_MISMATCH",
+    /// A QOA member is not in the 48 kHz `"qoa-stems-v1"` profile.
+    QoaMemberInvalid = "QOA_MEMBER_INVALID",
     /// The song has more or fewer scenes than its format allows.
     SceneCountOutOfRange = "SCENE_COUNT_OUT_OF_RANGE",
     /// An entrance does not trim exactly its join.
@@ -152,6 +173,16 @@ impl Default for Limits {
 /// all of it.
 pub fn open(bytes: &[u8]) -> Result<Song, Refusal> {
     open_with(bytes, &Limits::default())
+}
+
+/// Alias for [`open`]: reads, validates, and eagerly decodes a `.sasplay` song from memory.
+pub fn read(bytes: &[u8]) -> Result<Song, Refusal> {
+    open(bytes)
+}
+
+/// Alias for [`open_with`]: reads, validates, and eagerly decodes a `.sasplay` song within custom [`Limits`].
+pub fn read_with(bytes: &[u8], limits: &Limits) -> Result<Song, Refusal> {
+    open_with(bytes, limits)
 }
 
 /// [`open`] with a player's own limits.

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use crate::vfs::ReadAt;
 use crate::{Checked, Code, coded, damage};
 
 const LOCAL: usize = 30;
@@ -31,6 +32,12 @@ pub(crate) const LARGE: Bounds = Bounds {
     directory: 32 * 1024,
     manifest: 2 * 1024 * 1024,
 };
+/// A song that declares `multi-stem-v1`: discrete per-scene and per-join stem audio members alongside primary clips.
+pub(crate) const MULTI_STEM: Bounds = Bounds {
+    members: 4..=2050,
+    directory: 256 * 1024,
+    manifest: 4 * 1024 * 1024,
+};
 
 fn u16_at(bytes: &[u8], at: usize) -> Option<usize> {
     Some(usize::from(u16::from_le_bytes(
@@ -42,13 +49,23 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize)
 }
 
+fn u32_u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from(u32::from_le_bytes(
+        bytes.get(at..at + 4)?.try_into().ok()?,
+    )))
+}
+
 /// `bytes[at..at + len]`, cut at the end of the file.
 fn upto(bytes: &[u8], at: usize, len: usize) -> &[u8] {
     let at = at.min(bytes.len());
     &bytes[at..at.saturating_add(len).min(bytes.len())]
 }
 
-pub(crate) fn crc32(bytes: &[u8]) -> u32 {
+/// Initial state for streaming [`crc32_update`].
+pub(crate) const CRC32_INIT: u32 = u32::MAX;
+
+/// Updates a running CRC-32 state with `bytes`. Finalize with [`crc32_finalize`].
+pub(crate) fn crc32_update(state: u32, bytes: &[u8]) -> u32 {
     /// The CRC of each byte with 0 to 7 zero bytes after it.
     const TABLE: [[u32; 256]; 8] = {
         let mut table = [[0u32; 256]; 8];
@@ -73,14 +90,23 @@ pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     };
     // Eight bytes at a time: what each of them adds does not depend on the others.
     let (eights, rest) = bytes.as_chunks::<8>();
-    let crc = eights.iter().fold(u32::MAX, |crc, eight| {
+    let crc = eights.iter().fold(state, |crc, eight| {
         let mixed = (u64::from_le_bytes(*eight) ^ u64::from(crc)).to_le_bytes();
         let parts = mixed.iter().zip(TABLE.iter().rev());
         parts.fold(0, |sum, (&byte, table)| sum ^ table[usize::from(byte)])
     });
-    !rest.iter().fold(crc, |crc, &b| {
+    rest.iter().fold(crc, |crc, &b| {
         (crc >> 8) ^ TABLE[0][usize::from(crc as u8 ^ b)]
     })
+}
+
+/// Finalizes a running CRC-32 state started from [`CRC32_INIT`].
+pub(crate) fn crc32_finalize(state: u32) -> u32 {
+    !state
+}
+
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
+    crc32_finalize(crc32_update(CRC32_INIT, bytes))
 }
 
 /// The one place a JSON member is decoded: strict UTF-8, then JSON.
@@ -94,50 +120,60 @@ pub(crate) fn json(bytes: &[u8], byte_order_mark: bool) -> Option<Value> {
     serde_json::from_str(text).ok()
 }
 
-struct Tail {
+struct Tail64 {
     disks: usize,
     here: usize,
     count: usize,
-    directory: usize,
-    start: usize,
+    directory: u64,
+    start: u64,
     comment: usize,
 }
 
-fn tail(bytes: &[u8]) -> Option<Tail> {
-    let at = bytes.len().checked_sub(END)?;
-    let end = &bytes[at..];
-    if end[..4] != *b"PK\x05\x06" {
+fn tail_from_end(end: &[u8]) -> Option<Tail64> {
+    if end.len() != END || end[..4] != *b"PK\x05\x06" {
         return None;
     }
-    Some(Tail {
+    Some(Tail64 {
         disks: u16_at(end, 4)? + u16_at(end, 6)?,
         here: u16_at(end, 8)?,
         count: u16_at(end, 10)?,
-        directory: u32_at(end, 12)?,
-        start: u32_at(end, 16)?,
+        directory: u32_u64_at(end, 12)?,
+        start: u32_u64_at(end, 16)?,
         comment: u16_at(end, 20)?,
     })
 }
 
-impl Tail {
-    fn within(&self, bounds: &Bounds, size: usize) -> bool {
+fn tail_at(source: &impl ReadAt) -> Option<Tail64> {
+    let at = source.len().checked_sub(END as u64)?;
+    let mut end = [0u8; END];
+    source.read_exact_at(at, &mut end).ok()?;
+    tail_from_end(&end)
+}
+
+impl Tail64 {
+    fn within(&self, bounds: &Bounds, size: u64) -> bool {
+        let Some(body_end) = size.checked_sub(END as u64) else {
+            return false;
+        };
         self.disks == 0
             && self.comment == 0
             && self.here == self.count
             && bounds.members.contains(&self.count)
-            && (1..=bounds.directory).contains(&self.directory)
-            // The two are the file's own words. Where a `usize` has 32 bits their sum can wrap round to the right one.
-            && self.start.checked_add(self.directory) == Some(size - END)
+            && (1..=bounds.directory as u64).contains(&self.directory)
+            && self.start.checked_add(self.directory) == Some(body_end)
     }
 
-    /// The record is whole, but no song of 1 to 15 scenes has that many members.
-    fn lists_no_song(&self, size: usize) -> bool {
-        let any = Bounds {
-            members: 0..=usize::MAX,
-            directory: usize::MAX,
-            manifest: 0,
+    /// The record is whole, but no song of this profile's maximum range has that many members.
+    fn lists_no_song(&self, size: u64, max_members: &std::ops::RangeInclusive<usize>) -> bool {
+        let Some(body_end) = size.checked_sub(END as u64) else {
+            return false;
         };
-        self.within(&any, size) && !LARGE.members.contains(&self.count)
+        self.disks == 0
+            && self.comment == 0
+            && self.here == self.count
+            && self.directory >= 1
+            && self.start.checked_add(self.directory) == Some(body_end)
+            && !max_members.contains(&self.count)
     }
 }
 
@@ -146,9 +182,9 @@ struct Entry<'a> {
     flags: usize,
     method: usize,
     crc: u32,
-    compressed: usize,
-    size: usize,
-    offset: usize,
+    compressed: u64,
+    size: u64,
+    offset: u64,
 }
 
 /// The directory's entries, or `None` when it is not one.
@@ -170,98 +206,139 @@ fn entries(directory: &[u8]) -> Option<Vec<Entry<'_>>> {
             flags: u16_at(head, 8)?,
             method: u16_at(head, 10)?,
             crc: u32_at(head, 16)? as u32,
-            compressed: u32_at(head, 20)?,
-            size: u32_at(head, 24)?,
-            offset: u32_at(head, 42)?,
+            compressed: u32_u64_at(head, 20)?,
+            size: u32_u64_at(head, 24)?,
+            offset: u32_u64_at(head, 42)?,
         });
         at = from + name + extra + notes;
     }
     (at == directory.len()).then_some(found)
 }
 
-/// The song's version wherever its manifest can still be reached. It judges nothing.
-pub(crate) fn learn_version(bytes: &[u8]) -> Option<i64> {
+fn read_upto_at(source: &impl ReadAt, offset: u64, max_len: usize) -> Vec<u8> {
+    let total = source.len();
+    if offset >= total || max_len == 0 {
+        return Vec::new();
+    }
+    let avail = (total - offset).min(max_len as u64) as usize;
+    let mut buf = vec![0u8; avail];
+    if source.read_exact_at(offset, &mut buf).is_ok() {
+        buf
+    } else {
+        Vec::new()
+    }
+}
+
+/// The song's version wherever its manifest can still be reached via [`ReadAt`]. It judges nothing.
+pub(crate) fn learn_version_at(source: &impl ReadAt) -> Option<i64> {
     let version = |raw: &[u8]| json(raw, false)?.get("proposalVersion")?.as_i64();
-    let manifest_at = |offset: usize, named: Option<(usize, usize)>| -> Option<&[u8]> {
-        let head = upto(bytes, offset, LOCAL);
+    let manifest_at = |offset: u64, named: Option<(usize, u64)>| -> Option<Vec<u8>> {
+        let head = read_upto_at(source, offset, LOCAL);
         if head.len() == LOCAL && head[..4] == *b"PK\x03\x04" {
-            let (flags, method) = (u16_at(head, 6)?, u16_at(head, 8)?);
-            let (stored, name, extra) = (u32_at(head, 18)?, u16_at(head, 26)?, u16_at(head, 28)?);
-            if upto(bytes, offset + LOCAL, name) == MANIFEST.as_bytes()
-                && method == 0
-                && flags & 8 == 0
-            {
-                return Some(upto(
-                    bytes,
-                    offset + LOCAL + name + extra,
-                    stored.min(LARGE.manifest),
-                ));
+            let (flags, method) = (u16_at(&head, 6)?, u16_at(&head, 8)?);
+            let (stored, name, extra) = (
+                u32_u64_at(&head, 18)?,
+                u16_at(&head, 26)?,
+                u16_at(&head, 28)?,
+            );
+            let got_name = read_upto_at(source, offset.saturating_add(LOCAL as u64), name);
+            if got_name == MANIFEST.as_bytes() && method == 0 && flags & 8 == 0 {
+                let body_off = offset.saturating_add((LOCAL + name + extra) as u64);
+                let cap = stored.min(MULTI_STEM.manifest as u64) as usize;
+                return Some(read_upto_at(source, body_off, cap));
             }
         }
         let (name, stored) = named?;
-        Some(upto(
-            bytes,
-            offset.saturating_add(LOCAL + name),
-            stored.min(LARGE.manifest),
-        ))
+        let body_off = offset.saturating_add((LOCAL + name) as u64);
+        let cap = stored.min(MULTI_STEM.manifest as u64) as usize;
+        Some(read_upto_at(source, body_off, cap))
     };
-    if let Some(found) = manifest_at(0, None).and_then(version) {
+    if let Some(found) = manifest_at(0, None).and_then(|raw| version(&raw)) {
         return Some(found);
     }
-    let end = tail(bytes)?;
-    let directory = upto(bytes, end.start, end.directory.min(4 << 20));
+    let end = tail_at(source)?;
+    let directory = read_upto_at(source, end.start, end.directory.min(4 << 20) as usize);
     let mut at = 0;
     while let Some(head) = directory
         .get(at..at + CENTRAL)
         .filter(|head| head[..4] == *b"PK\x01\x02")
     {
         let (name, extra, notes) = (u16_at(head, 28)?, u16_at(head, 30)?, u16_at(head, 32)?);
-        if upto(directory, at + CENTRAL, name) == MANIFEST.as_bytes() {
-            return manifest_at(u32_at(head, 42)?, Some((name, u32_at(head, 20)?)))
-                .and_then(version);
+        if upto(&directory, at + CENTRAL, name) == MANIFEST.as_bytes() {
+            return manifest_at(u32_u64_at(head, 42)?, Some((name, u32_u64_at(head, 20)?)))
+                .and_then(|raw| version(&raw));
         }
         at += CENTRAL + name + extra + notes;
     }
     None
 }
 
-/// The manifest, when one can be read within the large bounds. It judges nothing.
-pub(crate) fn peek(bytes: &[u8]) -> Option<Value> {
-    let end = tail(bytes)?;
-    if !LARGE.members.contains(&end.count) || end.directory > LARGE.directory {
+/// The song's version wherever its manifest can still be reached. It judges nothing.
+pub(crate) fn learn_version(bytes: &[u8]) -> Option<i64> {
+    learn_version_at(&bytes)
+}
+
+/// The manifest, when one can be read within the archive bounds via [`ReadAt`]. It judges nothing.
+pub(crate) fn peek_at(source: &impl ReadAt) -> Option<Value> {
+    let end = tail_at(source)?;
+    if !MULTI_STEM.members.contains(&end.count) || end.directory > MULTI_STEM.directory as u64 {
         return None;
     }
-    let from = (bytes.len() - END).checked_sub(end.directory)?;
+    let size = source.len();
+    let dir_end = size.checked_sub(END as u64)?;
+    let from = dir_end.checked_sub(end.directory)?;
     let shift = from.checked_sub(end.start)?;
-    let entry = entries(&bytes[from..bytes.len() - END])?
+    let mut dir_buf = vec![0u8; end.directory as usize];
+    source.read_exact_at(from, &mut dir_buf).ok()?;
+    let entry = entries(&dir_buf)?
         .into_iter()
         .rfind(|entry| entry.name == MANIFEST.as_bytes())?;
-    if entry.method != 0 || entry.size > LARGE.manifest {
+    if entry.method != 0 || entry.size > MULTI_STEM.manifest as u64 {
         return None;
     }
     let at = entry.offset.checked_add(shift)?;
-    let head = bytes
-        .get(at..at + LOCAL)
-        .filter(|head| head[..4] == *b"PK\x03\x04")?;
-    let (name, extra) = (u16_at(head, 26)?, u16_at(head, 28)?);
-    let from = at + LOCAL + name + extra;
-    let body = bytes.get(from..from + entry.size)?;
-    if bytes.get(at + LOCAL..at + LOCAL + name)? != entry.name || crc32(body) != entry.crc {
+    let mut head = [0u8; LOCAL];
+    source.read_exact_at(at, &mut head).ok()?;
+    if head[..4] != *b"PK\x03\x04" {
         return None;
     }
-    json(body, true).filter(Value::is_object)
+    let (name_len, extra) = (u16_at(&head, 26)?, u16_at(&head, 28)?);
+    let mut name_buf = vec![0u8; name_len];
+    source
+        .read_exact_at(at.checked_add(LOCAL as u64)?, &mut name_buf)
+        .ok()?;
+    if name_buf != entry.name {
+        return None;
+    }
+    let body_at = at.checked_add((LOCAL + name_len + extra) as u64)?;
+    let mut body = vec![0u8; entry.size as usize];
+    source.read_exact_at(body_at, &mut body).ok()?;
+    if crc32(&body) != entry.crc {
+        return None;
+    }
+    json(&body, true).filter(Value::is_object)
+}
+
+/// The manifest, when one can be read within the bounds. It judges nothing.
+pub(crate) fn peek(bytes: &[u8]) -> Option<Value> {
+    peek_at(&bytes)
+}
+
+/// Whether the end record has a plain song's shape.
+pub(crate) fn is_plain_at(source: &impl ReadAt) -> bool {
+    tail_at(source).is_some_and(|end| end.within(&PLAIN, source.len()))
 }
 
 /// Whether the end record has a plain song's shape.
 pub(crate) fn is_plain(bytes: &[u8]) -> bool {
-    tail(bytes).is_some_and(|end| end.within(&PLAIN, bytes.len()))
+    is_plain_at(&bytes)
 }
 
-/// One stored member. Its CRC is not checked yet: a member's own hash is judged first.
+/// One stored member in memory. Its CRC is not checked yet: a member's own hash is judged first.
 #[derive(Clone, Copy)]
 pub(crate) struct Member<'a> {
     pub bytes: &'a [u8],
-    crc: u32,
+    pub crc: u32,
 }
 
 impl Member<'_> {
@@ -273,26 +350,45 @@ impl Member<'_> {
     }
 }
 
-/// The manifest, its stored member order (by offset), and the other members by name.
-pub(crate) fn read<'a>(
-    bytes: &'a [u8],
+/// Metadata and byte location of one validated STORED ZIP member inside a [`ReadAt`] archive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredMember {
+    pub data_offset: u64,
+    pub size: u64,
+    pub crc: u32,
+}
+
+/// Reads and validates the ZIP directory, local headers, and `manifest.json` from a [`ReadAt`] source
+/// without loading any other member's payload into memory.
+pub(crate) fn read_index_at(
+    source: &impl ReadAt,
     bounds: &Bounds,
-) -> Checked<(Value, Vec<&'a str>, BTreeMap<&'a str, Member<'a>>)> {
-    let end = tail(bytes);
-    let Some(end) = end.as_ref().filter(|end| end.within(bounds, bytes.len())) else {
-        // A whole end record with a number of members no song has is a wrong number of scenes, not damage.
-        if let Some(end) = end.filter(|end| end.lists_no_song(bytes.len())) {
+) -> Checked<(Value, Vec<String>, BTreeMap<String, StoredMember>)> {
+    let size = source.len();
+    let end = tail_at(source);
+    let Some(end) = end.as_ref().filter(|end| end.within(bounds, size)) else {
+        let max_range = if bounds.members.end() > LARGE.members.end() {
+            &MULTI_STEM.members
+        } else {
+            &LARGE.members
+        };
+        if let Some(end) = end.filter(|end| end.lists_no_song(size, max_range)) {
             return coded(
                 Code::SceneCountOutOfRange,
                 format!(
-                    "the archive lists {} members; a song has 4 to 258",
-                    end.count
+                    "the archive lists {} members; a song has 4 to {}",
+                    end.count,
+                    max_range.end()
                 ),
             );
         }
         return damage("expected a bounded stored ZIP directory");
     };
-    let Some(mut entries) = entries(&bytes[end.start..end.start + end.directory]) else {
+    let mut dir_buf = vec![0u8; end.directory as usize];
+    if source.read_exact_at(end.start, &mut dir_buf).is_err() {
+        return damage("truncated stored ZIP directory");
+    }
+    let Some(mut entries) = entries(&dir_buf) else {
         return damage("the ZIP directory is damaged");
     };
     if entries.len() != end.count
@@ -304,7 +400,8 @@ pub(crate) fn read<'a>(
     }
     entries.sort_by_key(|entry| entry.offset);
     let (mut members, mut order, mut previous) =
-        (BTreeMap::new(), Vec::with_capacity(entries.len()), 0);
+        (BTreeMap::new(), Vec::with_capacity(entries.len()), 0u64);
+    let mut header_buf = Vec::with_capacity(LOCAL + 64);
     for entry in &entries {
         let Some(name) = std::str::from_utf8(entry.name)
             .ok()
@@ -312,52 +409,104 @@ pub(crate) fn read<'a>(
         else {
             return damage("a ZIP member's name is not plain ASCII");
         };
-        let Some(head) = bytes.get(entry.offset..entry.offset + LOCAL) else {
+        let local_total = LOCAL.saturating_add(entry.name.len());
+        header_buf.resize(local_total, 0);
+        if source
+            .read_exact_at(entry.offset, &mut header_buf[..local_total])
+            .is_err()
+        {
             return damage("truncated stored ZIP header");
+        }
+        let head = &header_buf[..LOCAL];
+        let local_name = &header_buf[LOCAL..local_total];
+        let Some(from) = entry.offset.checked_add(local_total as u64) else {
+            return damage("stored ZIP range or local/central header mismatch");
         };
-        let from = entry.offset + LOCAL + entry.name.len();
         let same = head[..4] == *b"PK\x03\x04"
             && u16_at(head, 6) == Some(0)
             && u16_at(head, 8) == Some(0)
             && u32_at(head, 14) == Some(entry.crc as usize)
-            && u32_at(head, 18) == Some(entry.compressed)
-            && u32_at(head, 22) == Some(entry.size)
+            && u32_u64_at(head, 18) == Some(entry.compressed)
+            && u32_u64_at(head, 22) == Some(entry.size)
             && u16_at(head, 26) == Some(entry.name.len())
             && u16_at(head, 28) == Some(0)
-            && upto(bytes, entry.offset + LOCAL, entry.name.len()) == entry.name;
-        // Checked, because with a 32-bit `usize` a size near 4 GiB would wrap round and seem to fit.
+            && local_name == entry.name;
         let to = from
             .checked_add(entry.size)
-            .filter(|to| same && entry.offset >= previous && *to <= end.start);
+            .filter(|&to| same && entry.offset >= previous && to <= end.start);
         let Some(to) = to else {
             return damage("stored ZIP range or local/central header mismatch");
         };
         previous = to;
-        let member = Member {
-            bytes: &bytes[from..previous],
+        let stored = StoredMember {
+            data_offset: from,
+            size: entry.size,
             crc: entry.crc,
         };
-        order.push(name);
-        if members.insert(name, member).is_some() {
+        order.push(name.to_owned());
+        if members.insert(name.to_owned(), stored).is_some() {
             return damage("two ZIP members have one name");
         }
     }
-    let Some(raw) = members.remove(MANIFEST) else {
+    let Some(raw_meta) = members.remove(MANIFEST) else {
         return damage("expected a stored ZIP holding manifest.json");
     };
-    if raw.bytes.len() > bounds.manifest {
+    if raw_meta.size > bounds.manifest as u64 {
         return damage(format!("the manifest exceeds {} bytes", bounds.manifest));
     }
-    raw.check_crc()?;
-    match json(raw.bytes, true) {
+    let mut raw_bytes = vec![0u8; raw_meta.size as usize];
+    if source
+        .read_exact_at(raw_meta.data_offset, &mut raw_bytes)
+        .is_err()
+    {
+        return damage("truncated manifest.json");
+    }
+    if crc32(&raw_bytes) != raw_meta.crc {
+        return damage("stored ZIP member CRC differs");
+    }
+    match json(&raw_bytes, true) {
         Some(manifest) => Ok((manifest, order, members)),
         None => damage("the manifest is not JSON in UTF-8"),
     }
 }
 
+/// The manifest, its stored member order (by offset), and the other members by name.
+pub(crate) fn read<'a>(
+    bytes: &'a [u8],
+    bounds: &Bounds,
+) -> Checked<(Value, Vec<&'a str>, BTreeMap<&'a str, Member<'a>>)> {
+    let (manifest, owned_order, stored_members) = read_index_at(&bytes, bounds)?;
+    let mut order = Vec::with_capacity(owned_order.len());
+    let mut members = BTreeMap::new();
+    // Map owned names back to zero-copy slices in `bytes` via the directory/local names.
+    // Wait: we can slice directly from `bytes`! Let's slice `name` directly from `bytes[data_offset - name.len() .. data_offset]`.
+    let end = tail_at(&bytes).ok_or_else(|| crate::Fault::Damage("missing ZIP tail".into()))?;
+    let dir = &bytes[end.start as usize..(end.start + end.directory) as usize];
+    let mut parsed_entries =
+        entries(dir).ok_or_else(|| crate::Fault::Damage("damaged ZIP directory".into()))?;
+    parsed_entries.sort_by_key(|e| e.offset);
+    for entry in parsed_entries {
+        let name = std::str::from_utf8(entry.name)
+            .map_err(|_| crate::Fault::Damage("a ZIP member's name is not plain ASCII".into()))?;
+        order.push(name);
+        if let Some(sm) = stored_members.get(name) {
+            let start = sm.data_offset as usize;
+            let stop = start + sm.size as usize;
+            members.insert(
+                name,
+                Member {
+                    bytes: &bytes[start..stop],
+                    crc: sm.crc,
+                },
+            );
+        }
+    }
+    Ok((manifest, order, members))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::crc32;
+    use super::{CRC32_INIT, crc32, crc32_finalize, crc32_update};
 
     #[test]
     fn eight_bytes_at_a_time_give_the_same_crc_as_one() {
@@ -371,6 +520,12 @@ mod tests {
                     })
                 });
                 assert_eq!(crc32(&data[from..to]), one, "{from}..{to}");
+                // Streaming chunks of size 7 give identical CRC-32.
+                let mut running = CRC32_INIT;
+                for piece in data[from..to].chunks(7) {
+                    running = crc32_update(running, piece);
+                }
+                assert_eq!(crc32_finalize(running), one, "chunked {from}..{to}");
             }
         }
     }
