@@ -1,7 +1,7 @@
 # Runepact: the `.sasplay` song format
 
 <p align="center">
-  <img src="docs/images/interactive-music.png" alt="A musical score branches into two paths and rejoins on an open book" width="540">
+  <img src="docs/images/interactive-music.png" alt="A musical score branches into two paths and rejoins on an open book" width="100%">
 </p>
 
 **A song that can change while it plays, in one file: its scenes, the transitions between them, and the order the artist chose.**
