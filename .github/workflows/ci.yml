@@ -32,6 +32,9 @@ jobs:
           cargo fmt --check $members
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+      # Permissive licences only, and nothing from a source that deny.toml does not name.
+      - run: cd "$RUNNER_TEMP" && cargo install --locked cargo-deny@0.22.2
+      - run: cargo deny check
   test:
     strategy:
       fail-fast: false
