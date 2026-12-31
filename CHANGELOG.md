@@ -6,6 +6,10 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 
 ### Added
 
+- `runepact-reader`: `open_streaming_lazy` reads a large song a chunk at a time, by the rules of the kit's `chunked_reader.py`,
+  so that it can begin while it is still arriving. Before, opening read a frame of every chunk of the song, and the first
+  sample of a scene needed the whole scene. Each chunk is checked before anything of it is decoded. One is held, at most
+  1 MiB. Songs that are not large, and songs with stems, are read as before.
 - The conformance kit's guide has a sentence for the listener for every refusal code, and its tools explain their arguments
   with `-h`. The songs of the kit are the same.
 - `runepact-writer`, a new crate, not on crates.io yet: writes a `.sasplay` song of format version 3 from its scenes as

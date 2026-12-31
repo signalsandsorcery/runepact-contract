@@ -212,6 +212,8 @@ struct FlacAnchor {
 
 #[derive(Clone, Debug)]
 enum EntryCodecState {
+    /// Nothing of the member has been read: its first chunk says the rest.
+    Unread,
     Wav,
     Flac {
         info: StreamInfo,
@@ -368,6 +370,271 @@ pub struct StreamingSong<R> {
     by_asset: BTreeMap<String, usize>,
     cache: BlockCache,
     scratch: Vec<u8>,
+    by_chunk: Option<ByChunk>,
+}
+
+/// The state of an entry's whole-member checks while its chunks are read in order.
+#[derive(Clone, Debug)]
+struct Running {
+    next: usize,
+    sha: Sha256,
+    crc: u32,
+}
+
+/// Reads a large song's sound a chunk at a time. One checked chunk is held, at most 1 MiB.
+#[derive(Debug, Default)]
+struct ByChunk {
+    /// The entry and the number of the chunk in `bytes`.
+    held: Option<(usize, usize)>,
+    bytes: Vec<u8>,
+    /// Where the last FLAC frame that was decoded from `bytes` ends: a sample, and a place in `bytes`.
+    after: Option<(u64, usize)>,
+    running: BTreeMap<usize, Running>,
+    /// The entry whose own checksum was wrong, and why. What it had left may sound, and nothing after it.
+    ended: Option<(usize, Code, String)>,
+}
+
+/// A chunk's place: its number, its first sample, its first byte in the member and what follows it.
+struct Place {
+    index: usize,
+    first: u64,
+    from: u64,
+    next_first: u64,
+}
+
+impl ByChunk {
+    fn place(backend: &EntryBackend, frame: u64) -> Place {
+        let index = (backend
+            .chunks
+            .partition_point(|(_, first, _)| *first <= frame))
+        .max(1)
+            - 1;
+        let before = &backend.chunks[..index];
+        Place {
+            index,
+            first: backend.chunks[index].1,
+            from: before.iter().map(|(_, _, count)| *count as u64).sum(),
+            next_first: (backend.chunks.get(index + 1)).map_or(backend.info.frames, |c| c.1),
+        }
+    }
+
+    fn goes_on(&self, entry: usize, frame: u64, backends: &[EntryBackend]) -> Checked<()> {
+        let Some((ended, code, message)) = &self.ended else {
+            return Ok(());
+        };
+        let last = backends[*ended]
+            .chunks
+            .last()
+            .map_or(0, |(_, first, _)| *first);
+        if entry == *ended && frame >= last {
+            return Ok(());
+        }
+        coded(*code, message.clone())
+    }
+
+    /// Reads a chunk and checks it, unless it is the one that is held.
+    fn load(
+        &mut self,
+        source: &impl ReadAt,
+        entry: usize,
+        backend: &EntryBackend,
+        place: &Place,
+    ) -> Checked<()> {
+        if self.held == Some((entry, place.index)) {
+            return Ok(());
+        }
+        let (hash, _, count) = &backend.chunks[place.index];
+        (self.held, self.after) = (None, None);
+        self.bytes.resize(*count, 0);
+        source
+            .read_exact_at(backend.stored.data_offset + place.from, &mut self.bytes)
+            .map_err(|e| Fault::Damage(e.to_string()))?;
+        let asset = &backend.info.asset_id;
+        if crate::rules::hex(&self.bytes) != *hash {
+            return coded(
+                Code::ChunkHashMismatch,
+                format!("{asset} chunk {} does not match its sha256", place.index),
+            );
+        }
+        self.held = Some((entry, place.index));
+        let running = self.running.entry(entry).or_insert_with(|| Running {
+            next: 0,
+            sha: Sha256::new(),
+            crc: CRC32_INIT,
+        });
+        if running.next != place.index {
+            return Ok(());
+        }
+        running.next += 1;
+        running.sha.update(&self.bytes);
+        running.crc = archive::crc32_update(running.crc, &self.bytes);
+        if running.next < backend.chunks.len() {
+            return Ok(());
+        }
+        let sha: String = (running.sha.clone().finalize().iter())
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if sha != backend.expected_sha256 {
+            let message = format!("{asset}: the member is not the one its pin names");
+            self.ended = Some((entry, Code::MemberHashMismatch, message));
+        } else if archive::crc32_finalize(running.crc) != backend.stored.crc {
+            let message = "stored ZIP member CRC differs".to_owned();
+            self.ended = Some((entry, Code::ArchiveMalformed, message));
+        }
+        Ok(())
+    }
+
+    /// Reads what the member's first chunk says of the whole.
+    fn head(
+        &mut self,
+        source: &impl ReadAt,
+        entry: usize,
+        backend: &mut EntryBackend,
+    ) -> Checked<()> {
+        archive::check_local_at(source, &backend.info.path, &backend.stored)?;
+        self.load(source, entry, backend, &Self::place(backend, 0))?;
+        let (asset, frames) = (&backend.info.asset_id, backend.info.frames);
+        backend.codec_state = match backend.info.codec {
+            AudioCodec::Flac => {
+                let (info, _, audio) =
+                    parse_flac_profile_metadata(asset, &self.bytes, frames, false)?;
+                EntryCodecState::Flac {
+                    info,
+                    audio_offset: audio as u64,
+                    anchors: Vec::new(),
+                }
+            }
+            AudioCodec::Qoa => {
+                let Some(head) = self.bytes.first_chunk::<16>() else {
+                    return coded(
+                        Code::QoaMemberInvalid,
+                        format!("{asset}: truncated QOA header"),
+                    );
+                };
+                let header =
+                    parse_qoa_profile_header(asset, head, backend.stored.size, frames, false)?;
+                EntryCodecState::Qoa { header }
+            }
+            AudioCodec::Wav => return damage(format!("{asset}: a large song holds no WAV")),
+        };
+        Ok(())
+    }
+
+    /// The block with `frame`, from its chunk alone.
+    fn decode(
+        &mut self,
+        source: &impl ReadAt,
+        entry: usize,
+        backend: &mut EntryBackend,
+        frame: u64,
+    ) -> Checked<(u64, u32, Box<[f32]>)> {
+        if matches!(backend.codec_state, EntryCodecState::Unread) {
+            self.head(source, entry, backend)?;
+        }
+        let place = Self::place(backend, frame);
+        self.load(source, entry, backend, &place)?;
+        let asset = &backend.info.asset_id;
+        let table = |why: String| {
+            let index = place.index;
+            coded(
+                Code::ChunkTableInvalid,
+                format!("{asset} chunk {index} {why}"),
+            )
+        };
+        match &backend.codec_state {
+            EntryCodecState::Flac {
+                info, audio_offset, ..
+            } => {
+                let begins = if place.index == 0 {
+                    *audio_offset as usize
+                } else {
+                    0
+                };
+                let (mut sample, mut at) = (self.after.filter(|(sample, _)| *sample <= frame))
+                    .unwrap_or((place.first, begins));
+                loop {
+                    let found = match decode_frame_at(&self.bytes, info, at) {
+                        Ok(found) => found,
+                        Err(_) if sample == place.first && place.index > 0 => {
+                            return table(format!(
+                                "does not start on the frame holding sample {sample}"
+                            ));
+                        }
+                        Err(FlacError::Truncated) if place.index + 1 < backend.chunks.len() => {
+                            return table("does not end where a frame ends".into());
+                        }
+                        Err(error) => return Err(flac_fault(asset, &error)),
+                    };
+                    let says = if found.by_sample {
+                        found.number
+                    } else {
+                        found.number.saturating_mul(u64::from(info.min_block_size))
+                    };
+                    if says != sample {
+                        if sample == place.first {
+                            return table(format!("starts on sample {says}, expected {sample}"));
+                        }
+                        return coded(
+                            Code::FlacDecodeMismatch,
+                            format!("{asset}: FLAC frame {says} out of order (expected {sample})"),
+                        );
+                    }
+                    at += found.byte_len;
+                    let next = sample + u64::from(found.frame_samples);
+                    if next > place.next_first
+                        || (next == place.next_first) != (at == self.bytes.len())
+                    {
+                        if place.index + 1 < backend.chunks.len() {
+                            return table("does not end where a frame ends".into());
+                        }
+                        return coded(
+                            Code::FlacDecodeMismatch,
+                            format!("{asset}: FLAC stream frame length mismatch"),
+                        );
+                    }
+                    self.after = Some((next, at));
+                    if frame < next {
+                        let samples = (found.channels[0].iter().zip(&found.channels[1]))
+                            .flat_map(|(&l, &r)| [l, r].map(|s| s as f32 * (1.0 / 32_768.0)))
+                            .collect();
+                        return Ok((sample, found.frame_samples, samples));
+                    }
+                    sample = next;
+                }
+            }
+            EntryCodecState::Qoa { header } => {
+                let from = frame - frame % QOA_FRAME_LEN as u64;
+                let byte = |sample: u64| qoa::frame_byte_offset(header.channels, sample as u32);
+                if place.index > 0 && byte(place.first).map(|b| b as u64) != Ok(place.from) {
+                    return table(format!(
+                        "does not start on the QOA frame holding sample {}",
+                        place.first
+                    ));
+                }
+                let mismatch =
+                    |why: String| coded(Code::QoaDecodeMismatch, format!("{asset}: {why}"));
+                let at = match byte(from) {
+                    Ok(at) => (at as u64 - place.from) as usize,
+                    Err(error) => return mismatch(error.to_string()),
+                };
+                let Some(bytes) = self.bytes.get(at..) else {
+                    return mismatch("truncated QOA frame".into());
+                };
+                let mut planar = vec![Vec::new(); CHANNELS];
+                let want = (backend.info.frames - from).min(QOA_FRAME_LEN as u64) as usize;
+                match qoa::decode_frame(bytes, header, &mut planar) {
+                    Ok((got, _)) if got == want => {}
+                    Ok((got, _)) => {
+                        return mismatch(format!("QOA frame held {got} samples, expected {want}"));
+                    }
+                    Err(error) => return mismatch(error.to_string()),
+                }
+                let samples = planar[0].iter().zip(&planar[1]).flat_map(|(&l, &r)| [l, r]);
+                Ok((from, want as u32, samples.collect()))
+            }
+            _ => damage(format!("{asset}: its header was not read")),
+        }
+    }
 }
 
 /// Opens a `.sasplay` archive for bounded-RAM random-access streaming within default [`Limits`].
@@ -393,6 +660,12 @@ pub fn open_streaming_with<R: ReadAt>(
 
 /// Opens a `.sasplay` archive for bounded-RAM streaming, deferring per-entry 64 KiB streaming SHA-256 and CRC-32
 /// scans until each audio entry is first accessed via [`StreamingSong::read_audio_frames`].
+///
+/// Of a large song (`"large-archive-v1"`) without stems, opening reads the directory, the manifest and the provenance only,
+/// and sound is read a chunk at a time: each is checked against its own SHA-256 before anything of it is decoded, so a song
+/// that is still arriving can begin with its first chunk. What an entry's header or a chunk is refused for, it is refused
+/// for when it is reached. An entry read in order to its end is also held against its own SHA-256 and CRC-32 there. If that
+/// is wrong, its last chunk can still be read, and nothing after it: the error is `MEMBER_HASH_MISMATCH` from then on.
 pub fn open_streaming_lazy<R: ReadAt>(
     source: R,
     cache_budget_bytes: usize,
@@ -480,7 +753,10 @@ fn build_streaming<R: ReadAt>(
     } else {
         &PLAIN
     };
-    let (manifest, order_names, mut stored_members) = archive::read_index_at(&source, bounds)?;
+    // A large song has a checksum for each chunk of its sound, so each can be read and checked when it is due.
+    let by_chunk = lazy_hashes && large && !multi_stem_peek;
+    let (manifest, order_names, mut stored_members) =
+        archive::read_index_at(&source, bounds, by_chunk)?;
     let format = format_gate(&manifest, version)?;
     let multi_stem = declares_extension(&manifest, MULTI_STEM_V1);
     let qoa_stems = declares_extension(&manifest, QOA_STEMS_V1);
@@ -613,16 +889,20 @@ fn build_streaming<R: ReadAt>(
         }
 
         let allow_mono_stem = multi_stem && !primary_assets.contains(asset.as_str());
-        let (channels, codec_state) = inspect_entry_header_and_anchors(
-            &source,
-            asset,
-            codec,
-            &backend.stored,
-            frames as u64,
-            allow_mono_stem,
-            &backend.chunks,
-            &mut scratch,
-        )?;
+        let (channels, codec_state) = if by_chunk {
+            (CHANNELS as u8, EntryCodecState::Unread)
+        } else {
+            inspect_entry_header_and_anchors(
+                &source,
+                asset,
+                codec,
+                &backend.stored,
+                frames as u64,
+                allow_mono_stem,
+                &backend.chunks,
+                &mut scratch,
+            )?
+        };
         backend.info.channels = channels;
         backend.codec_state = codec_state;
 
@@ -633,6 +913,9 @@ fn build_streaming<R: ReadAt>(
     }
 
     if large && manifest.get("provenance").is_some() {
+        if let Some(stored) = stored_members.get(PROVENANCE).filter(|_| by_chunk) {
+            archive::check_local_at(&source, PROVENANCE, stored)?;
+        }
         check_provenance_at(&source, &manifest, &mut stored_members)?;
     }
     if !stored_members.is_empty() {
@@ -641,7 +924,13 @@ fn build_streaming<R: ReadAt>(
 
     let (scene_stems_map, join_stems_map) = parse_all_stem_descriptors(&manifest, &asset_meta)?;
     bindings(&manifest)?;
-    trims_by_lengths(&manifest, &lengths)?;
+    if let Err(refused) = trims_by_lengths(&manifest, &lengths) {
+        // If a member is not as long as its pin says, that is what is wrong, and not the trims.
+        for (_, backend) in raw_entries.iter_mut().filter(|_| by_chunk) {
+            ByChunk::default().head(&source, 0, backend)?;
+        }
+        return Err(refused);
+    }
     let order_refs: Vec<&str> = order_names.iter().map(String::as_str).collect();
     if format == 3 {
         play_order(&manifest, &order_refs, has_provenance)?;
@@ -790,6 +1079,7 @@ fn build_streaming<R: ReadAt>(
         by_asset,
         cache: BlockCache::new(cache_budget_bytes),
         scratch,
+        by_chunk: by_chunk.then(ByChunk::default),
     };
 
     if first == last && !built.joins.contains_key(&(Some(last), Some(first))) {
@@ -1363,7 +1653,9 @@ impl<R: ReadAt> StreamingSong<R> {
         out_interleaved: &mut [f32],
     ) -> Checked<usize> {
         let entry_idx = self.resolve_entry_index(selector)?;
-        if !self.backends[entry_idx].integrity_verified {
+        if let Some(by_chunk) = &self.by_chunk {
+            by_chunk.goes_on(entry_idx, start_frame, &self.backends)?;
+        } else if !self.backends[entry_idx].integrity_verified {
             verify_backend_hashes(
                 &self.source,
                 &mut self.backends[entry_idx],
@@ -1395,8 +1687,15 @@ impl<R: ReadAt> StreamingSong<R> {
             }
 
             self.cache.misses += 1;
-            let (block_start, block_frames, samples) =
-                self.decode_block_covering(entry_idx, cur_frame)?;
+            let (block_start, block_frames, samples) = match self.by_chunk.as_mut() {
+                Some(by_chunk) => by_chunk.decode(
+                    &self.source,
+                    entry_idx,
+                    &mut self.backends[entry_idx],
+                    cur_frame,
+                )?,
+                None => self.decode_block_covering(entry_idx, cur_frame)?,
+            };
             let offset_in_block = (cur_frame - block_start) as usize;
             let avail = (block_frames as usize) - offset_in_block;
             let copy_frames = avail.min(dst.len() / channels);
@@ -1424,6 +1723,7 @@ impl<R: ReadAt> StreamingSong<R> {
         let channels = usize::from(backend.info.channels);
 
         match &mut backend.codec_state {
+            EntryCodecState::Unread => damage(format!("{asset}: its header was not read")),
             EntryCodecState::Wav => {
                 let block_start = (target_frame / WAV_CACHE_BLOCK_FRAMES) * WAV_CACHE_BLOCK_FRAMES;
                 let block_frames =

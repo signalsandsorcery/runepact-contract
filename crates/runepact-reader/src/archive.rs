@@ -358,11 +358,40 @@ pub(crate) struct StoredMember {
     pub crc: u32,
 }
 
+/// Checks that the local header before a member says what the directory says.
+pub(crate) fn check_local_at(
+    source: &impl ReadAt,
+    name: &str,
+    stored: &StoredMember,
+) -> Checked<()> {
+    let mut header = vec![0u8; LOCAL + name.len()];
+    let offset = stored.data_offset - header.len() as u64;
+    if source.read_exact_at(offset, &mut header).is_err() {
+        return damage("truncated stored ZIP header");
+    }
+    let (head, local_name) = header.split_at(LOCAL);
+    let same = head[..4] == *b"PK\x03\x04"
+        && u16_at(head, 6) == Some(0)
+        && u16_at(head, 8) == Some(0)
+        && u32_at(head, 14) == Some(stored.crc as usize)
+        && u32_u64_at(head, 18) == Some(stored.size)
+        && u32_u64_at(head, 22) == Some(stored.size)
+        && u16_at(head, 26) == Some(name.len())
+        && u16_at(head, 28) == Some(0)
+        && local_name == name.as_bytes();
+    if !same {
+        return damage("stored ZIP range or local/central header mismatch");
+    }
+    Ok(())
+}
+
 /// Reads and validates the ZIP directory, local headers, and `manifest.json` from a [`ReadAt`] source
-/// without loading any other member's payload into memory.
+/// without loading any other member's payload into memory. With `later`, the other members' local headers are left to
+/// [`check_local_at`], so that a source on a network is not asked for a few bytes at every member.
 pub(crate) fn read_index_at(
     source: &impl ReadAt,
     bounds: &Bounds,
+    later: bool,
 ) -> Checked<(Value, Vec<String>, BTreeMap<String, StoredMember>)> {
     let size = source.len();
     let end = tail_at(source);
@@ -401,7 +430,6 @@ pub(crate) fn read_index_at(
     entries.sort_by_key(|entry| entry.offset);
     let (mut members, mut order, mut previous) =
         (BTreeMap::new(), Vec::with_capacity(entries.len()), 0u64);
-    let mut header_buf = Vec::with_capacity(LOCAL + 64);
     for entry in &entries {
         let Some(name) = std::str::from_utf8(entry.name)
             .ok()
@@ -410,39 +438,27 @@ pub(crate) fn read_index_at(
             return damage("a ZIP member's name is not plain ASCII");
         };
         let local_total = LOCAL.saturating_add(entry.name.len());
-        header_buf.resize(local_total, 0);
-        if source
-            .read_exact_at(entry.offset, &mut header_buf[..local_total])
-            .is_err()
-        {
-            return damage("truncated stored ZIP header");
-        }
-        let head = &header_buf[..LOCAL];
-        let local_name = &header_buf[LOCAL..local_total];
         let Some(from) = entry.offset.checked_add(local_total as u64) else {
             return damage("stored ZIP range or local/central header mismatch");
         };
-        let same = head[..4] == *b"PK\x03\x04"
-            && u16_at(head, 6) == Some(0)
-            && u16_at(head, 8) == Some(0)
-            && u32_at(head, 14) == Some(entry.crc as usize)
-            && u32_u64_at(head, 18) == Some(entry.compressed)
-            && u32_u64_at(head, 22) == Some(entry.size)
-            && u16_at(head, 26) == Some(entry.name.len())
-            && u16_at(head, 28) == Some(0)
-            && local_name == entry.name;
-        let to = from
-            .checked_add(entry.size)
-            .filter(|&to| same && entry.offset >= previous && to <= end.start);
-        let Some(to) = to else {
-            return damage("stored ZIP range or local/central header mismatch");
-        };
-        previous = to;
         let stored = StoredMember {
             data_offset: from,
             size: entry.size,
             crc: entry.crc,
         };
+        if entry.compressed != entry.size {
+            return damage("stored ZIP range or local/central header mismatch");
+        }
+        if !later || name == MANIFEST {
+            check_local_at(source, name, &stored)?;
+        }
+        let to = from
+            .checked_add(entry.size)
+            .filter(|&to| entry.offset >= previous && to <= end.start);
+        let Some(to) = to else {
+            return damage("stored ZIP range or local/central header mismatch");
+        };
+        previous = to;
         order.push(name.to_owned());
         if members.insert(name.to_owned(), stored).is_some() {
             return damage("two ZIP members have one name");
@@ -475,7 +491,7 @@ pub(crate) fn read<'a>(
     bytes: &'a [u8],
     bounds: &Bounds,
 ) -> Checked<(Value, Vec<&'a str>, BTreeMap<&'a str, Member<'a>>)> {
-    let (manifest, owned_order, stored_members) = read_index_at(&bytes, bounds)?;
+    let (manifest, owned_order, stored_members) = read_index_at(&bytes, bounds, false)?;
     let mut order = Vec::with_capacity(owned_order.len());
     let mut members = BTreeMap::new();
     // Map owned names back to zero-copy slices in `bytes` via the directory/local names.

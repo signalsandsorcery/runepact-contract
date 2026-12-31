@@ -5,11 +5,12 @@
 //! The tests are marked ignored because the kit has to be made first. Run without it, they fail: they never pass by
 //! doing nothing.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use runepact_reader::{
     CHANNELS, Edge, Limits, Refusal, Song, Span, StreamingSong, open, open_streaming,
-    open_streaming_with, open_with,
+    open_streaming_lazy, open_streaming_with, open_with,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -169,6 +170,58 @@ fn a_song_opens_at_each_limit_and_not_one_below_it() {
         assert_eq!(code, row["oneBelow"]["expect"].as_str(), "{row}");
         assert!(refusal.message.starts_with(name), "{refusal}");
     }
+}
+
+/// The same songs opened lazily, as one that is still arriving: all of their sound read in order is the sound of the
+/// whole song, and a song that is refused is refused with the same code by the end.
+#[test]
+#[ignore = "needs the conformance kit in SASPLAY_KIT"]
+fn every_song_of_the_kit_reads_alike_a_piece_at_a_time() {
+    let (folder, songs) = kit();
+    let (mut played, mut refused, mut wrong) = (0, 0, Vec::new());
+    for row in &songs {
+        let file = row["file"].as_str().unwrap();
+        let bytes = std::fs::read(folder.join(file)).unwrap();
+        let expect = row["expect"].as_str().unwrap();
+        let result = open_streaming_lazy(&bytes[..], 1 << 20).and_then(|mut song| {
+            let paths: Vec<_> = song.entries().iter().map(|e| e.path.clone()).collect();
+            let (mut sound, mut piece) = (BTreeMap::new(), vec![0.0f32; 2 * 3_001]);
+            for path in paths {
+                let mut all: Vec<f32> = Vec::new();
+                loop {
+                    match song.read_audio_frames(&path, all.len() as u64 / 2, &mut piece)? {
+                        0 => break,
+                        frames => all.extend(&piece[..frames * 2]),
+                    }
+                }
+                sound.insert(path, all);
+            }
+            Ok((song, sound))
+        });
+        match (expect, result) {
+            ("play", Ok((lazy, sound))) => {
+                played += 1;
+                let whole = open(&bytes).unwrap();
+                for (scene, streamed) in whole.scenes.iter().zip(lazy.scenes()) {
+                    let want = scene
+                        .clip
+                        .samples()
+                        .iter()
+                        .map(|s| f32::from(*s) / 32_768.0);
+                    assert!(want.eq(sound[&streamed.path].iter().copied()), "{file}");
+                }
+            }
+            (code, Err(refusal)) if refusal.code.is_some_and(|found| found.as_str() == code) => {
+                refused += 1
+            }
+            (expected, Ok(_)) => wrong.push(format!("{file}: expected {expected}, played")),
+            (expected, Err(refusal)) => {
+                wrong.push(format!("{file}: expected {expected}, got {refusal}"))
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    println!("{played} played, {refused} refused as the kit says");
 }
 
 #[test]
