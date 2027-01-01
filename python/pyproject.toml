@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "runepact"
 version = "0.3.0"
-description = "Zero-dependency Python SDK & CLI for packing, inspecting, and duration-cutting interactive .sasplay v3 songs (Runepact open protocol)."
+description = "Pack, inspect and cut interactive songs (.sasplay, the Runepact format) from Python, with no dependencies"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -17,6 +17,11 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Topic :: Multimedia :: Sound/Audio",
 ]
+
+[project.urls]
+Homepage = "https://signalsandsorcery.com"
+Repository = "https://github.com/signalsandsorcery/runepact-contract"
+Issues = "https://github.com/signalsandsorcery/runepact-contract/issues"
 
 [project.scripts]
 runepact = "runepact.__main__:main"
