@@ -9,7 +9,7 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 publish = false
-description = "Writes a .sasplay song of format version 3 from its scenes, its joins and its order."
+description = "Writes a .sasplay song from its scenes, its joins and its order."
 
 [dependencies]
 runepact-reader = { path = "../runepact-reader" }
