@@ -15,13 +15,21 @@ A correct run writes an `expected.json` whose SHA-256 is
 
 and 52 songs whose digests it lists. A reader test points at the folder (`SASPLAY_KIT=NEW_DIR`).
 
+The kit's own tests check that this page is true and that `check` finds a fault. Without `SASPLAY_KIT` they take seconds and
+leave out the tests that need a kit:
+
+```
+SASPLAY_KIT=KIT_DIR python3 -EB conformance/tests/test_conformance_kit.py
+```
+
 ## What is in kit 3
 
 - **8 songs that play**, each with the route a reader must reproduce (6 steps, and 3 steps then the exit), chained
   digests, and the first byte at which audio may start.
 - **44 songs that are refused**, one per coded refusal, each made from a playing song by one change.
-- **`limits`**: for each playing song and each player limit (stored bytes, one member's bytes, decoded frames), the
-  song plays at its own figure and is refused one below it with `SONG_OVER_PLAYER_LIMIT`.
+- **`limits`**: for a short song and a large one (`play-v3.sasplay`, `play-large.sasplay`) and each player limit (stored
+  bytes, one member's bytes, decoded frames, scenes), the song plays at its own figure and is refused one below it with
+  `SONG_OVER_PLAYER_LIMIT`.
 - **`answerCodes`**: the numbers 0 to 18 of the scene-request and Stay answers.
 
 Nine songs are new in version 3: three large songs that play (one scene, one scene with a fading seam, two scenes) and six

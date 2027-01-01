@@ -11,7 +11,7 @@ covering every coded refusal, each derived from a playing song by one change: da
 chunk boundaries, provenance, frame counts, unknown fixed values and versions, a missing base feature, a manifest that
 is not JSON or UTF-8, a damaged directory name, a pin whose sha256 is wrong while its chunks match, and scene counts a
 profile does not hold (a large song has 1 to 15 scenes, any other song exactly 3). Kit 3 keeps every song of kit 2 byte for byte and adds nine.
-expected.json also lists `limits` (for each playing song and each player limit, the song plays at its own figure and is
+expected.json also lists `limits` (for a short and a large song and each player limit, the song plays at its own figure and is
 refused one below it with SONG_OVER_PLAYER_LIMIT) and `answerCodes` (the scene-request and Stay answers, 0 to 18).
 expected.json lists, for every file, its bytes and sha256 and either:
 - "expect": "play", with the route a reader must reproduce: `route` (6 steps of the arrangement, chained as

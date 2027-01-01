@@ -63,6 +63,8 @@ jobs:
           test -n "$digest"
           echo "$digest  $RUNNER_TEMP/kit/expected.json" | sha256sum --check
       - run: python3 -EB conformance/generator/conformance_kit.py check "$RUNNER_TEMP/kit"
+      - run: SASPLAY_KIT="$RUNNER_TEMP/kit" python3 -EB conformance/tests/test_conformance_kit.py
+      - run: python3 -EB python/tests/test_pack.py
       - run: python3 -EB python/runepact_v1_open.py
   wasm:
     runs-on: ubuntu-latest
