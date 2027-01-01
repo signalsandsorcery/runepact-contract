@@ -385,6 +385,13 @@
         "from": { "$ref": "#/$defs/endpoint" },
         "to": { "$ref": "#/$defs/endpoint" },
         "overlapAsset": { "type": "string", "minLength": 1 },
+        "alternateOverlapAssets": {
+          "description": "Other assets for the same way between two scenes, with the same trims. A player plays one of them or the overlapAsset each time. Needs large-archive-v1.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
         "sourceAsset": { "type": ["string", "null"] },
         "destinationAsset": { "type": ["string", "null"] },
         "sourceTrim": { "$ref": "#/$defs/framePair" },

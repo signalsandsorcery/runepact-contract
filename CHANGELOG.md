@@ -42,8 +42,15 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 - The READMEs say what reads and writes the songs of today, and `runepact`, the parser of the first draft, has one of
   its own. Their examples are tests.
 
+- A song may have several sounds for the same way between two scenes, so that it need not sound the same each time. In
+  version 3 they are a treatment's `alternateOverlapAssets`, in a song that lists `large-archive-v1`; in Runepact 1.x they are
+  edges with the same `from` and `to`. `runepact-reader` gives them in the song's order with `Song::alternates` and
+  `StreamingSong::alternates`, and reads them with `StreamingSong::read_alternate_frames`.
+
 ### Changed
 
+- `runepact-reader`: where a Runepact 1.x song has several edges between the same scenes, `join` is the first of them. It was
+  the last, and the others were lost.
 - `runepact-reader`: in a Runepact 1.x song, a jump between two scenes that no edge names is a linear fade of 10 ms. It was an
   equal-power one, which is 3 dB louder where both scenes have the same music there.
 - `runepact-reader` refuses a version 3 song whose members do not lie in the order of play, with the new code

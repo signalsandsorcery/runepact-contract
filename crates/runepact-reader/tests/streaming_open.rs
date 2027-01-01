@@ -276,6 +276,86 @@ fn a_song_read_a_piece_at_a_time_is_the_song_read_whole() {
     }
 }
 
+/// Three ways from `a` to `b`, each with an overlap of its own: a sound, a fade and another sound.
+#[test]
+fn edges_between_the_same_scenes_are_all_kept_in_the_work_s_order() {
+    let mut b = Builder {
+        members: BTreeMap::new(),
+    };
+    let mut sound = |name: &str, frames, seed| {
+        let bytes = flac(&noise(frames, seed, 60), 4096);
+        baked("stereo-master", &[b.asset(name, bytes, frames, true)])
+    };
+    let nodes = [
+        node("a", sound("a", 60_000, 1)),
+        node("b", sound("b", 50_000, 2)),
+    ];
+    let mut edges = [
+        edge("a", "b", 100, &[sound("one", 9_000, 3)]),
+        edge("a", "b", 200, &[fade("linear", 200)]),
+        edge("a", "b", 300, &[sound("three", 20_000, 4)]),
+    ];
+    for (number, edge) in edges.iter_mut().enumerate() {
+        edge["id"] = json!(format!("way-{number}"));
+    }
+    let members = b.members;
+    let bytes = pack(&["a", "b"], &nodes, &edges, &members);
+    let song = open(&bytes).unwrap();
+    let way = (Some(0), Some(1));
+    let all = || {
+        song.join(way.0, way.1)
+            .into_iter()
+            .chain(song.alternates(way.0, way.1))
+    };
+    assert_eq!(
+        all().map(|join| join.clip.frames()).collect::<Vec<_>>(),
+        [9_000, 5_000, 20_000]
+    );
+    assert_eq!(
+        all()
+            .map(|join| (join.leave_at, join.enter_at))
+            .collect::<Vec<_>>(),
+        [(57_500, 2_500), (55_000, 5_000), (52_500, 7_500)]
+    );
+
+    // Each of them is what it is as the only one.
+    for (number, join) in all().enumerate() {
+        let alone = open(&pack(
+            &["a", "b"],
+            &nodes,
+            &edges[number..=number],
+            &members,
+        ))
+        .unwrap();
+        assert!(alone.join(way.0, way.1) == Some(join), "{number}");
+        assert!(alone.alternates(way.0, way.1).is_empty());
+    }
+
+    for streamed in [
+        open_streaming(&bytes[..], 1 << 20),
+        open_streaming_lazy(&bytes[..], 1 << 20),
+    ] {
+        let mut streamed = streamed.unwrap();
+        same(&song, &mut streamed, 4096);
+        // Two scenes, their three ways, and the fades from and to silence and back.
+        assert_eq!(streamed.entries().len(), 2 + 3 + 5);
+        let others = streamed.alternates(way.0, way.1).to_vec();
+        assert_eq!(others.len(), 2);
+        for (number, (other, join)) in others.iter().zip(song.alternates(way.0, way.1)).enumerate()
+        {
+            assert_eq!(
+                (other.leave_at, other.enter_at, other.frames as usize),
+                (join.leave_at, join.enter_at, join.clip.frames())
+            );
+            let mut out = vec![0.0; join.clip.samples().len()];
+            streamed
+                .read_alternate_frames(way.0, way.1, number, 0, &mut out)
+                .unwrap();
+            assert!(whole(&out) == join.clip.samples(), "{number}");
+        }
+    }
+}
+
 #[test]
 fn any_frame_can_be_read_first() {
     let bytes = song();

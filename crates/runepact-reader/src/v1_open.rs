@@ -3,6 +3,7 @@
 //! the same plan and decodes what it is asked for.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::f64::consts::FRAC_PI_2;
 
 use runepact_container::{ContainerError, ContainerErrorCode, open_sasplay_archive};
@@ -145,7 +146,8 @@ pub(crate) struct Plan {
     pub order: Vec<usize>,
     pub stay: Option<Stay>,
     pub final_silence_frames: usize,
-    pub joins: BTreeMap<(Edge, Edge), PlannedJoin>,
+    /// The joins of each way in the work's order, at least one.
+    pub joins: BTreeMap<(Edge, Edge), Vec<PlannedJoin>>,
     pub pact: ArtistPact,
 }
 
@@ -398,7 +400,7 @@ pub(crate) fn plan(work: &RunepactWork, limits: &Limits) -> Result<Plan, Refusal
     });
 
     let length = |edge: Edge| edge.map(|scene| scenes[scene].frames);
-    let mut joins: BTreeMap<(Edge, Edge), PlannedJoin> = BTreeMap::new();
+    let mut joins: BTreeMap<(Edge, Edge), Vec<PlannedJoin>> = BTreeMap::new();
     for edge in &work.edges {
         let from_edge: Edge = if edge.from == SILENCE_NODE_ID {
             None
@@ -456,7 +458,7 @@ pub(crate) fn plan(work: &RunepactWork, limits: &Limits) -> Result<Plan, Refusal
                 usize::try_from(ticks_to_frames(ticks, tpq, ref_mbpm, RATE)).unwrap_or(SEAM_FRAMES);
             parametric_join(length(from_edge), length(to_edge), p_frames, curve)
         };
-        joins.insert((from_edge, to_edge), join);
+        joins.entry((from_edge, to_edge)).or_default().push(join);
     }
 
     // Ensure every (from, to) pair needed by interactive steering or hands-off start/stop has a valid Join.
@@ -471,7 +473,12 @@ pub(crate) fn plan(work: &RunepactWork, limits: &Limits) -> Result<Plan, Refusal
             // Scenes that follow each other share the music under the join: at equal power it would be 3 dB louder.
             joins.insert(
                 (f, t),
-                parametric_join(length(f), length(t), SEAM_FRAMES, JoinCurve::Linear),
+                vec![parametric_join(
+                    length(f),
+                    length(t),
+                    SEAM_FRAMES,
+                    JoinCurve::Linear,
+                )],
             );
         }
     }
@@ -527,8 +534,11 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
             meta: scene.meta,
         });
     }
-    let mut joins = BTreeMap::new();
-    for ((from, to), join) in plan.joins {
+    let (mut joins, mut alternates) = (BTreeMap::new(), BTreeMap::<_, Vec<Join>>::new());
+    let ways = plan.joins.into_iter();
+    for ((from, to), join) in
+        ways.flat_map(|(way, all)| all.into_iter().map(move |join| (way, join)))
+    {
         let clip = match &join.sound {
             JoinSound::Baked(asset) => decode(asset)?,
             JoinSound::Fade(frames, curve) => {
@@ -554,7 +564,11 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
             enter_at: join.enter_at,
             stems: Vec::new(),
         };
-        joins.insert((from, to), made);
+        if let Entry::Vacant(first) = joins.entry((from, to)) {
+            first.insert(made);
+        } else {
+            alternates.entry((from, to)).or_default().push(made);
+        }
     }
     let order = plan.order;
     if let [only] = order.as_slice() {
@@ -571,6 +585,7 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
         stay: plan.stay,
         final_silence_frames: plan.final_silence_frames,
         joins,
+        alternates,
         multi_stem: false,
         qoa_stems: false,
         pact: plan.pact,

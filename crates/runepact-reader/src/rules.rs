@@ -354,9 +354,23 @@ pub(crate) fn classify_assets(
             if let Some(a) = row.get("overlapAsset").and_then(Value::as_str) {
                 primary.insert(a.to_owned());
             }
+            primary.extend(alternates(row)?.into_iter().map(str::to_owned));
         }
     }
     Ok((scene_length, primary))
+}
+
+/// The other sounds of a treatment's way, its `alternateOverlapAssets`. They share its trims, and a player plays one of
+/// them or the `overlapAsset` each time.
+pub(crate) fn alternates(row: &Value) -> Checked<Vec<&str>> {
+    let Some(raw) = row.get("alternateOverlapAssets") else {
+        return Ok(Vec::new());
+    };
+    let listed = raw.as_array().filter(|listed| !listed.is_empty());
+    match listed.and_then(|listed| listed.iter().map(Value::as_str).collect()) {
+        Some(assets) => Ok(assets),
+        None => damage("alternateOverlapAssets is a list of asset ids, at least one"),
+    }
 }
 
 fn collect_stem_asset_ids(raw_stems: &Value, out: &mut BTreeSet<String>) {
@@ -1295,6 +1309,7 @@ pub(crate) fn validate_provenance_bytes(
     let mut joins = BTreeSet::new();
     for row in list(field(manifest, "edits")?, "treatments")? {
         joins.insert(text(row, "overlapAsset")?);
+        joins.extend(alternates(row)?);
     }
     let records = archive::json(raw_bytes, true).unwrap_or(Value::Null);
     let (Some(2), Some(1), Some(rows)) = (
@@ -1378,7 +1393,24 @@ pub(crate) fn trims_by_lengths(manifest: &Value, lengths: &BTreeMap<String, u64>
             source.unwrap_or("silence"),
             destination.unwrap_or("silence")
         );
-        let join = length(text(row, "overlapAsset")?)?;
+        let first = text(row, "overlapAsset")?;
+        let others = alternates(row)?;
+        if !others.is_empty() {
+            if !lists(manifest, LARGE_ARCHIVE) {
+                return damage(format!(
+                    "{name}: alternateOverlapAssets needs the {LARGE_ARCHIVE} feature"
+                ));
+            }
+            if source.is_none() || destination.is_none() {
+                return damage(format!(
+                    "{name}: only a way between two scenes has alternateOverlapAssets"
+                ));
+            }
+            let mut seen = BTreeSet::from([first]);
+            if !others.iter().all(|asset| seen.insert(asset)) {
+                return damage(format!("{name}: a sound is named twice"));
+            }
+        }
         let end = match source {
             Some(scene) => match scenes.get(scene) {
                 Some(scene) => length(text(scene, "asset")?)?,
@@ -1402,41 +1434,44 @@ pub(crate) fn trims_by_lengths(manifest: &Value, lengths: &BTreeMap<String, u64>
             );
         };
         let cut = end - out;
-        if cut.max(lead) > join {
-            return coded(
-                Code::TrimLongerThanJoin,
-                format!(
-                    "{name}: a trim of {} frames is longer than the {join}-frame join",
-                    cut.max(lead)
-                ),
-            );
-        }
-        if source.is_none() && lead != join && !generated {
-            return coded(
-                Code::SilenceEntranceTrim,
-                format!("{name}: an entrance trims its {join}-frame join, not {lead}"),
-            );
-        }
-        if destination.is_none() && (lead != 0 || (cut != join && !generated)) {
-            return coded(
-                Code::SilenceExitTrim,
-                format!("{name}: an exit trims its {join}-frame join, not {cut}"),
-            );
-        }
-        if source.is_some() && destination.is_some() {
-            if (cut == join) != (lead == join) {
+        for asset in std::iter::once(first).chain(others) {
+            let join = length(asset)?;
+            if cut.max(lead) > join {
                 return coded(
-                    Code::BridgeTrimsMixed,
-                    format!("{name}: only one scene is trimmed by the whole {join}-frame join"),
-                );
-            }
-            if cut != lead {
-                return coded(
-                    Code::BridgeTrimsUnequal,
+                    Code::TrimLongerThanJoin,
                     format!(
-                        "{name}: the bridge trims {cut} frames from one scene and {lead} from the other"
+                        "{name}: a trim of {} frames is longer than the {join}-frame join",
+                        cut.max(lead)
                     ),
                 );
+            }
+            if source.is_none() && lead != join && !generated {
+                return coded(
+                    Code::SilenceEntranceTrim,
+                    format!("{name}: an entrance trims its {join}-frame join, not {lead}"),
+                );
+            }
+            if destination.is_none() && (lead != 0 || (cut != join && !generated)) {
+                return coded(
+                    Code::SilenceExitTrim,
+                    format!("{name}: an exit trims its {join}-frame join, not {cut}"),
+                );
+            }
+            if source.is_some() && destination.is_some() {
+                if (cut == join) != (lead == join) {
+                    return coded(
+                        Code::BridgeTrimsMixed,
+                        format!("{name}: only one scene is trimmed by the whole {join}-frame join"),
+                    );
+                }
+                if cut != lead {
+                    return coded(
+                        Code::BridgeTrimsUnequal,
+                        format!(
+                            "{name}: the bridge trims {cut} frames from one scene and {lead} from the other"
+                        ),
+                    );
+                }
             }
         }
     }
@@ -1445,15 +1480,18 @@ pub(crate) fn trims_by_lengths(manifest: &Value, lengths: &BTreeMap<String, u64>
 
 /// Checks that a version 3 archive stores its members in hands-off play order:
 /// `manifest.json` first, then unique route entrances/scenes/joins, then remaining assets sorted by path,
-/// and `provenance.json` last when present.
+/// and `provenance.json` last when present. Hands-off play needs none of a way's alternates, so they may lie anywhere
+/// behind the manifest: right behind the way's first sound, or at the end.
 pub(crate) fn play_order(manifest: &Value, actual: &[&str], has_provenance: bool) -> Checked<()> {
     let assets_obj = object(manifest, "assets")?;
     let mut joins: BTreeMap<(Option<&str>, Option<&str>), &str> = BTreeMap::new();
+    let mut anywhere = BTreeSet::new();
     for row in list(field(manifest, "edits")?, "treatments")? {
         joins.insert(
             (endpoint(field(row, "from")?)?, endpoint(field(row, "to")?)?),
             text(row, "overlapAsset")?,
         );
+        anywhere.extend(alternates(row)?);
     }
     let song = field(manifest, "song")?;
     let scenes = object(song, "scenes")?;
@@ -1508,7 +1546,11 @@ pub(crate) fn play_order(manifest: &Value, actual: &[&str], has_provenance: bool
     if has_provenance {
         expected.push(PROVENANCE);
     }
-    if actual != expected.as_slice() {
+    let anywhere: Checked<BTreeSet<&str>> = anywhere.into_iter().map(asset_path).collect();
+    let anywhere = anywhere?;
+    let placed = |path: &&&str| !anywhere.contains(**path);
+    let manifest_first = actual.first() == expected.first();
+    if !manifest_first || !(actual.iter().filter(placed)).eq(expected.iter().filter(placed)) {
         return coded(
             Code::ArchiveNotInPlayOrder,
             "the archive's members are not stored in hands-off play order",
@@ -1519,7 +1561,7 @@ pub(crate) fn play_order(manifest: &Value, actual: &[&str], has_provenance: bool
 
 #[cfg(test)]
 mod tests {
-    use super::play_order;
+    use super::{classify_assets, play_order, trims_by_lengths};
     use crate::{Code, Fault};
     use serde_json::json;
 
@@ -1577,6 +1619,35 @@ mod tests {
         assert!(matches!(
             play_order(&manifest, &bad, true),
             Err(Fault::Coded(Code::ArchiveNotInPlayOrder, _))
+        ));
+    }
+
+    /// The rest of a song that is not large is refused before this is asked; the rule holds by itself too.
+    #[test]
+    fn alternates_need_a_large_song_and_are_no_stems() {
+        let scene = |id: &str| json!({ "kind": "scene", "sceneId": id });
+        let mut manifest = json!({
+            "requiredFeatures": ["large-archive-v1"],
+            "song": { "scenes": { "a": { "asset": "a" }, "b": { "asset": "b" } } },
+            "edits": { "treatments": [{
+                "from": scene("a"), "to": scene("b"), "overlapAsset": "mid", "alternateOverlapAssets": ["other"],
+                "sourceTrim": [6, 10], "destinationTrim": [0, 4]
+            }] }
+        });
+        let lengths = [("a", 10), ("b", 10), ("mid", 4), ("other", 4)];
+        let lengths = lengths.map(|(asset, frames)| (asset.to_owned(), frames));
+        let lengths = lengths.into_iter().collect();
+        assert!(trims_by_lengths(&manifest, &lengths).is_ok());
+        assert!(
+            classify_assets(&manifest, true)
+                .unwrap()
+                .1
+                .contains("other")
+        );
+        manifest["requiredFeatures"] = json!([]);
+        assert!(matches!(
+            trims_by_lengths(&manifest, &lengths),
+            Err(Fault::Damage(_))
         ));
     }
 }

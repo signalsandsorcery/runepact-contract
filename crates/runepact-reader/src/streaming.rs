@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use runepact_container::PROGRESSIVE_CHUNK_BYTES;
 use runepact_core::{ArtistPact, BakedAudioAsset, JoinCurve};
@@ -13,11 +14,11 @@ use sha2::{Digest, Sha256};
 use crate::archive::{self, CRC32_INIT, LARGE, MULTI_STEM, OpenMember, PLAIN, StoredMember};
 use crate::rules::{
     FLAC_BLOCK, JOIN_FRAMES, LARGE_ARCHIVE, LARGE_SCENE_FRAMES, MAX_PROVENANCE, MULTI_STEM_V1,
-    PROVENANCE, ParsedStemSpec, QOA_BLOCK, QOA_STEMS_V1, ROUTE_FRAMES, SCENE_FRAMES, bindings,
-    check_wav_header_44, classify_assets, declares_extension, endpoint, field, flac_fault,
-    format_gate, list, lists, member_rules, object, parse_all_stem_descriptors,
-    parse_chunk_table_meta, parse_flac_profile_metadata, parse_qoa_profile_header, play_order,
-    text, trims_by_lengths, validate_provenance_bytes, whole,
+    PROVENANCE, ParsedStemSpec, QOA_BLOCK, QOA_STEMS_V1, ROUTE_FRAMES, SCENE_FRAMES,
+    alternates as alternates_of, bindings, check_wav_header_44, classify_assets,
+    declares_extension, endpoint, field, flac_fault, format_gate, list, lists, member_rules,
+    object, parse_all_stem_descriptors, parse_chunk_table_meta, parse_flac_profile_metadata,
+    parse_qoa_profile_header, play_order, text, trims_by_lengths, validate_provenance_bytes, whole,
 };
 use crate::seam::{SEAM_FRAMES, Seam, SeamScan};
 use crate::song::{
@@ -574,6 +575,8 @@ pub struct StreamingSong<R> {
     stay: Option<Stay>,
     final_silence_frames: usize,
     joins: BTreeMap<(Edge, Edge), StreamingJoin>,
+    /// The other joins of a way, where it has several.
+    alternates: BTreeMap<(Edge, Edge), Vec<StreamingJoin>>,
     multi_stem: bool,
     qoa_stems: bool,
     pact: ArtistPact,
@@ -1061,7 +1064,8 @@ fn build_v1_streaming<R: ReadAt>(
 
     let mut entries = Entries::default();
     let fades = |join: &v1_open::PlannedJoin| !matches!(join.sound, JoinSound::Fade(0, _));
-    let listed = plan.scenes.len() + plan.joins.values().filter(|join| fades(join)).count();
+    let ways = (plan.joins.iter()).flat_map(|(way, all)| all.iter().map(move |join| (way, join)));
+    let listed = plan.scenes.len() + ways.clone().filter(|(_, join)| fades(join)).count();
     let mut most = 1;
     for scene in &plan.scenes {
         let entry = if let [only] = scene.assets.as_slice() {
@@ -1077,8 +1081,8 @@ fn build_v1_streaming<R: ReadAt>(
         most = most.max(scene.assets.len());
         entries.listed.push(entry);
     }
-    let mut joins = BTreeMap::new();
-    for ((from, to), join) in &plan.joins {
+    let (mut joins, mut alternates) = (BTreeMap::new(), BTreeMap::<_, Vec<StreamingJoin>>::new());
+    for ((from, to), join) in ways {
         let entry = match &join.sound {
             JoinSound::Baked(asset) => Some(member_entry(asset, &members, limits)?),
             JoinSound::Fade(0, _) => None,
@@ -1101,7 +1105,11 @@ fn build_v1_streaming<R: ReadAt>(
             seam_samples: None,
         };
         entries.listed.extend(entry);
-        joins.insert((*from, *to), made);
+        if let Entry::Vacant(first) = joins.entry((*from, *to)) {
+            first.insert(made);
+        } else {
+            alternates.entry((*from, *to)).or_default().push(made);
+        }
     }
     let mut backends = entries.listed;
     backends.extend(entries.parts);
@@ -1136,6 +1144,7 @@ fn build_v1_streaming<R: ReadAt>(
         stay: plan.stay,
         final_silence_frames: plan.final_silence_frames,
         joins,
+        alternates,
         multi_stem: false,
         qoa_stems: false,
         pact: plan.pact,
@@ -1495,7 +1504,7 @@ fn build_streaming<R: ReadAt>(
         return damage("the arrangement is empty");
     };
 
-    let mut joins = BTreeMap::new();
+    let (mut joins, mut alternates) = (BTreeMap::new(), BTreeMap::new());
     for row in list(edits_val, "treatments")? {
         let raw_from = endpoint(field(row, "from")?)?;
         let raw_to = endpoint(field(row, "to")?)?;
@@ -1504,10 +1513,11 @@ fn build_streaming<R: ReadAt>(
             raw_to.map(place).transpose()?,
         );
         let stem_key = (raw_from.map(str::to_owned), raw_to.map(str::to_owned));
-        let overlap_id = text(row, "overlapAsset")?;
-        let Some(&entry_index) = by_asset.get(overlap_id) else {
-            return damage(format!("{overlap_id} is not one of the song's assets"));
+        let entry_of = |asset: &str| match by_asset.get(asset) {
+            Some(&index) => Ok(index),
+            None => damage(format!("{asset} is not one of the song's assets")),
         };
+        let entry_index = entry_of(text(row, "overlapAsset")?)?;
         let at = |trim: &str, end: usize| match list(row, trim)?.get(end).and_then(Value::as_u64) {
             Some(frame) => Ok(frame as usize),
             None => damage(format!("{trim} is not two frames")),
@@ -1520,6 +1530,21 @@ fn build_streaming<R: ReadAt>(
             stems: build_streaming_stems(join_stems_map.get(&stem_key))?,
             seam_samples: None,
         };
+        let others = alternates_of(row)?.into_iter().map(|asset| {
+            let entry_index = entry_of(asset)?;
+            Ok(StreamingJoin {
+                entry_index: Some(entry_index),
+                frames: entries[entry_index].frames,
+                leave_at: join.leave_at,
+                enter_at: join.enter_at,
+                stems: Vec::new(),
+                seam_samples: None,
+            })
+        });
+        let others = others.collect::<Checked<Vec<_>>>()?;
+        if !others.is_empty() {
+            alternates.insert(key, others);
+        }
         if joins.insert(key, join).is_some() {
             return damage("two joins between the same scenes");
         }
@@ -1547,6 +1572,7 @@ fn build_streaming<R: ReadAt>(
         stay,
         final_silence_frames,
         joins,
+        alternates,
         multi_stem,
         qoa_stems,
         pact: ArtistPact::default(),
@@ -2026,9 +2052,17 @@ impl<R: ReadAt> StreamingSong<R> {
         self.entries.get(idx)
     }
 
-    /// Transition join metadata between `from` and `to`, when defined.
+    /// Transition join metadata between `from` and `to`, when defined. It is the first one where the song has several;
+    /// [`StreamingSong::alternates`] has the others.
     pub fn join(&self, from: Edge, to: Edge) -> Option<&StreamingJoin> {
         self.joins.get(&(from, to))
+    }
+
+    /// The other joins between `from` and `to`, in the song's order; mostly there are none. Each time the way is taken, a
+    /// player may play [`StreamingSong::join`] or any of these. They may leave and enter the scenes at frames of their
+    /// own. [`StreamingSong::read_alternate_frames`] reads them.
+    pub fn alternates(&self, from: Edge, to: Edge) -> &[StreamingJoin] {
+        self.alternates.get(&(from, to)).map_or(&[], Vec::as_slice)
     }
 
     /// Configured maximum byte budget of the LRU decoded-block cache.
@@ -2125,6 +2159,27 @@ impl<R: ReadAt> StreamingSong<R> {
         out_interleaved[..count * CHANNELS]
             .copy_from_slice(&seam[src_start..src_start + count * CHANNELS]);
         Ok(count)
+    }
+
+    /// Reads as [`StreamingSong::read_join_frames`] does, from place `alternate` of [`StreamingSong::alternates`].
+    pub fn read_alternate_frames(
+        &mut self,
+        from: Edge,
+        to: Edge,
+        alternate: usize,
+        start_frame: u64,
+        out_interleaved: &mut [f32],
+    ) -> Result<usize, Refusal> {
+        let Some(join) = self.alternates(from, to).get(alternate) else {
+            return Err(Refusal {
+                code: Some(Code::ArchiveMalformed),
+                message: "no such alternate exists between the requested edges".into(),
+            });
+        };
+        match join.entry_index {
+            Some(entry_index) => self.read_audio_frames(entry_index, start_frame, out_interleaved),
+            None => Ok(0),
+        }
     }
 
     fn resolve_entry_index(&self, selector: EntryRef<'_>) -> Checked<usize> {

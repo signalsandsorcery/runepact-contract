@@ -417,6 +417,27 @@ class TrimRefusal(Refusal):
         self.code = code
 
 
+def takes(row):
+    """Every audio of a treatment: its overlapAsset, then its alternateOverlapAssets, of which a player plays one each
+    time. This reference plays the first."""
+    return [row["overlapAsset"], *row.get("alternateOverlapAssets", ())]
+
+
+def takes_check(manifest, row, name):
+    """alternateOverlapAssets, where a treatment has it: a list of other assets for the same way between two scenes of a
+    large song, with the same trims."""
+    if "alternateOverlapAssets" not in row:
+        return
+    others = row["alternateOverlapAssets"]
+    if type(others) is not list or not others or any(type(asset) is not str or asset not in manifest["assets"]
+                                                     for asset in others) or len(set(takes(row))) != len(takes(row)):
+        raise Refusal(f"{name}: alternateOverlapAssets is a list of the song's assets, at least one, each named once")
+    if LARGE not in manifest.get("requiredFeatures", ()):
+        raise Refusal(f"{name}: alternateOverlapAssets needs the {LARGE} feature")
+    if row["from"]["kind"] != "scene" or row["to"]["kind"] != "scene":
+        raise Refusal(f"{name}: only a way between two scenes has alternateOverlapAssets")
+
+
 def trim_shape(manifest, locations):
     """Refuse any treatment whose trims are not a crossfade's, an inserted bridge's or a Silence edge's ."""
     scenes = manifest["song"]["scenes"]
@@ -428,7 +449,7 @@ def trim_shape(manifest, locations):
     for row in manifest["edits"]["treatments"]:
         source, destination = side(row["from"]), side(row["to"])
         name = f"{source or 'silence'}-to-{destination or 'silence'}"
-        join = locations[row["overlapAsset"]][1]
+        takes_check(manifest, row, name)
         source_end = locations[scenes[source]["asset"]][1] if source else 0
         out_trim, in_trim = row["sourceTrim"], row["destinationTrim"]
         if (any(type(value) is not int for value in (*out_trim, *in_trim)) or len(out_trim) != 2 or len(in_trim) != 2
@@ -438,27 +459,29 @@ def trim_shape(manifest, locations):
                               f"incoming one (a Silence side is [0, 0]); found sourceTrim {out_trim} and "
                               f"destinationTrim {in_trim}")
         cut, lead = out_trim[1] - out_trim[0], in_trim[1]
-        if max(cut, lead) > join:
-            raise TrimRefusal("TRIM_LONGER_THAN_JOIN",
-                              f"{name}: a trim of {max(cut, lead)} frames is longer than the {join}-frame join")
-        if source is None and lead != join and not generated:      # a Silence source's cut is 0 by the edge rule
-            raise TrimRefusal("SILENCE_ENTRANCE_TRIM",
-                              f"{name}: an entrance trims exactly its {join}-frame join from the scene it starts, "
-                              f"but this one trims {lead}; a bridge can't start from Silence")
-        if destination is None and (lead != 0 or (cut != join and not generated)):
-            raise TrimRefusal("SILENCE_EXIT_TRIM",
-                              f"{name}: an exit trims exactly its {join}-frame join from the scene it ends, but this "
-                              f"one trims {cut}; a bridge can't end in Silence")
-        if source and destination and (cut == join) != (lead == join):
-            raise TrimRefusal("BRIDGE_TRIMS_MIXED",
-                              f"{name}: one scene is trimmed by the whole {join}-frame join and the other by "
-                              f"{min(cut, lead)} frames; a crossfade trims both by the join, and an inserted bridge "
-                              "trims both by the same few frames")
-        if source and destination and cut != lead:
-            raise TrimRefusal("BRIDGE_TRIMS_UNEQUAL",
-                              f"{name}: the bridge trims {cut} frames from the end of {source.upper()} but {lead} "
-                              f"from the start of {destination.upper()}; a bridge trims both scenes by the same "
-                              "number of frames")
+        for asset in takes(row):
+            join = locations[asset][1]
+            if max(cut, lead) > join:
+                raise TrimRefusal("TRIM_LONGER_THAN_JOIN",
+                                  f"{name}: a trim of {max(cut, lead)} frames is longer than the {join}-frame join")
+            if source is None and lead != join and not generated:      # a Silence source's cut is 0 by the edge rule
+                raise TrimRefusal("SILENCE_ENTRANCE_TRIM",
+                                  f"{name}: an entrance trims exactly its {join}-frame join from the scene it starts, "
+                                  f"but this one trims {lead}; a bridge can't start from Silence")
+            if destination is None and (lead != 0 or (cut != join and not generated)):
+                raise TrimRefusal("SILENCE_EXIT_TRIM",
+                                  f"{name}: an exit trims exactly its {join}-frame join from the scene it ends, but this "
+                                  f"one trims {cut}; a bridge can't end in Silence")
+            if source and destination and (cut == join) != (lead == join):
+                raise TrimRefusal("BRIDGE_TRIMS_MIXED",
+                                  f"{name}: one scene is trimmed by the whole {join}-frame join and the other by "
+                                  f"{min(cut, lead)} frames; a crossfade trims both by the join, and an inserted bridge "
+                                  "trims both by the same few frames")
+            if source and destination and cut != lead:
+                raise TrimRefusal("BRIDGE_TRIMS_UNEQUAL",
+                                  f"{name}: the bridge trims {cut} frames from the end of {source.upper()} but {lead} "
+                                  f"from the start of {destination.upper()}; a bridge trims both scenes by the same "
+                                  "number of frames")
 
 
 def binding_check(manifest):
@@ -733,7 +756,7 @@ def provenance_records(data, manifest):
         records = json.loads(data)
     except (ValueError, UnicodeDecodeError):
         records = None
-    joins = {row["overlapAsset"] for row in manifest["edits"]["treatments"]}
+    joins = {asset for row in manifest["edits"]["treatments"] for asset in takes(row)}
     if type(records) is not dict or set(records) != {"version", "assets"} or records["version"] != 1 \
             or type(records["version"]) is not int or type(records["assets"]) is not dict:
         raise FormatRefusal("PROVENANCE_INVALID", 'provenance.json is {"version": 1, "assets": {...}}')

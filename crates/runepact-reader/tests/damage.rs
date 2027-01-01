@@ -4,7 +4,7 @@
 //! it themselves, so they can also damage it as somebody would who puts every hash and checksum right afterwards.
 //! A hash only tells that a song changed on its way; it says nothing about who made it.
 
-use runepact_reader::{Code, Refusal, Song, open};
+use runepact_reader::{Code, Refusal, Song, open, open_streaming, open_streaming_lazy};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -175,6 +175,245 @@ fn the_small_song_opens() {
     assert_eq!(walk(&song), 4 + 8);
     assert_eq!(song.scenes[0].clip.samples()[..4], [-2, 0, 0, 0]);
     assert_eq!(song.stay.unwrap().frames, 6..8);
+}
+
+/// The small song with a second scene behind the first. Three sounds lead there: `a-b`, and the alternates `a-b-2` and
+/// `a-b-3` of 6 and 9 frames.
+fn several() -> (Value, Vec<(&'static str, Vec<u8>)>) {
+    let tone = |frames: usize, value: i32, md5| flac(&vec![value; frames * 2], md5);
+    let [way_in, scene, way_out] = members();
+    let second = ("scene-b", scene.1.clone());
+    let all = vec![
+        way_in,
+        scene,
+        ("a-b", tone(4, 3, 0x658c_c5e9_d4ad_4fc6_0444_1238_591e_18e7)),
+        second,
+        way_out,
+        (
+            "a-b-2",
+            tone(6, 5, 0x6bd9_78fb_b2cf_c0c5_c8e0_2237_1bb6_b029),
+        ),
+        (
+            "a-b-3",
+            tone(9, 7, 0xc76a_0366_5b2a_800b_613b_4a9d_01d3_e1b3),
+        ),
+    ];
+    let mut song = manifest(&members());
+    for ((name, bytes), frames) in all.iter().zip([4, 16, 4, 16, 4, 6, 9]) {
+        let hash = sha256(bytes);
+        song["assets"][*name] = json!({
+            "path": format!("audio/{name}.flac"), "codec": "flac", "frames": frames, "sha256": hash,
+            "chunks": [[hash, 0, bytes.len()]],
+        });
+    }
+    song["song"]["scenes"]["b"] = json!({"asset": "scene-b", "displayName": "B", "bpm": 120});
+    let order = song["song"]["arrangement"].as_array_mut().unwrap();
+    order.push(json!({"instance": "second", "scene": "b"}));
+    let ways = song["edits"]["treatments"].as_array_mut().unwrap();
+    ways[1]["from"]["sceneId"] = json!("b");
+    ways.push(json!({
+        "kind": "fade", "from": {"kind": "scene", "sceneId": "a"}, "to": {"kind": "scene", "sceneId": "b"},
+        "overlapAsset": "a-b", "alternateOverlapAssets": ["a-b-3", "a-b-2"],
+        "sourceTrim": [13, 16], "destinationTrim": [0, 3],
+    }));
+    (song, all)
+}
+
+#[test]
+fn a_way_has_its_first_join_and_its_alternates_in_the_song_s_order() {
+    let (manifest, members) = several();
+    let bytes = song(&manifest, &members);
+    let whole = try_open(&bytes).unwrap();
+    let way = (Some(0), Some(1));
+    let first = whole.join(way.0, way.1).unwrap();
+    assert_eq!(first.clip.samples(), [3; 8]);
+    let sounds: Vec<_> = whole.alternates(way.0, way.1).iter().collect();
+    assert_eq!(sounds.len(), 2);
+    assert_eq!(sounds[0].clip.samples(), [7; 18]);
+    assert_eq!(sounds[1].clip.samples(), [5; 12]);
+    for join in &sounds {
+        assert_eq!((join.leave_at, join.enter_at), (13, 3));
+    }
+    for (from, to) in [(None, Some(0)), (Some(1), None), (Some(1), Some(0))] {
+        assert!(whole.alternates(from, to).is_empty());
+    }
+
+    for streamed in [
+        open_streaming(&bytes[..], 1 << 20),
+        open_streaming_lazy(&bytes[..], 1 << 20),
+    ] {
+        let mut streamed = streamed.unwrap();
+        assert_eq!(streamed.join(way.0, way.1).unwrap().frames, 4);
+        let others = streamed.alternates(way.0, way.1).to_vec();
+        assert_eq!(others.len(), 2);
+        for (number, (other, join)) in others.iter().zip(&sounds).enumerate() {
+            assert_eq!((other.leave_at, other.enter_at), (13, 3));
+            assert_eq!(other.frames as usize, join.clip.frames());
+            let mut out = vec![0.0; join.clip.samples().len() + 2];
+            let got = streamed.read_alternate_frames(way.0, way.1, number, 0, &mut out);
+            assert_eq!(got.unwrap(), join.clip.frames());
+            let wanted = f32::from(join.clip.samples()[0]) / 32_768.0;
+            assert!(
+                out[..join.clip.samples().len()]
+                    .iter()
+                    .all(|s| *s == wanted)
+            );
+        }
+        assert!(
+            streamed
+                .read_alternate_frames(way.0, way.1, 2, 0, &mut [0.0; 2])
+                .is_err()
+        );
+        assert!(streamed.alternates(Some(1), None).is_empty());
+    }
+}
+
+/// An exporter may put them in front of the scene they lead to, where a player that streams wants them, or at the end.
+#[test]
+fn alternates_may_lie_anywhere_behind_the_manifest_and_nothing_else_may() {
+    let (manifest, members) = several();
+    let place = |name: &str| {
+        members
+            .iter()
+            .position(|(other, _)| *other == name)
+            .unwrap()
+    };
+    let opens = |order: [&str; 7]| {
+        let members: Vec<_> = order.map(|name| members[place(name)].clone()).to_vec();
+        let bytes = song(&manifest, &members);
+        let lazy = open_streaming_lazy(&bytes[..], 0).map(|_| ());
+        let code = open(&bytes).map(|_| ()).map_err(|refusal| refusal.code);
+        assert_eq!(lazy.map_err(|refusal| refusal.code), code);
+        code
+    };
+    let wrong = Err(Some(Code::ArchiveNotInPlayOrder));
+    assert_eq!(
+        opens([
+            "way-in", "scene", "a-b", "a-b-2", "a-b-3", "scene-b", "way-out"
+        ]),
+        Ok(())
+    );
+    assert_eq!(
+        opens([
+            "way-in", "scene", "a-b", "scene-b", "way-out", "a-b-3", "a-b-2"
+        ]),
+        Ok(())
+    );
+    assert_eq!(
+        opens([
+            "way-in", "scene", "a-b-2", "scene-b", "a-b", "way-out", "a-b-3"
+        ]),
+        wrong
+    );
+    assert_eq!(
+        opens([
+            "scene", "way-in", "a-b", "a-b-2", "a-b-3", "scene-b", "way-out"
+        ]),
+        wrong
+    );
+
+    let files: Vec<_> = (members.iter())
+        .map(|(name, bytes)| (format!("audio/{name}.flac"), bytes))
+        .collect();
+    let text = manifest.to_string();
+    let mut files: Vec<(&str, &[u8])> = (files.iter())
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    files.insert(0, files[place("a-b-2")]);
+    files.remove(1 + place("a-b-2"));
+    files.insert(1, (MANIFEST, text.as_bytes()));
+    let code = open(&pack(&files, |_, size| size)).unwrap_err().code;
+    assert_eq!(code, Some(Code::ArchiveNotInPlayOrder));
+}
+
+/// Changes the song with alternates, and gives the code that every way to open it refuses with.
+fn refused(change: impl Fn(&mut Value)) -> Option<Code> {
+    let (mut manifest, members) = several();
+    change(&mut manifest);
+    let bytes = song(&manifest, &members);
+    let code = open(&bytes).unwrap_err().code;
+    for streamed in [
+        open_streaming(&bytes[..], 1 << 20),
+        open_streaming_lazy(&bytes[..], 1 << 20),
+    ] {
+        assert_eq!(streamed.unwrap_err().code, code);
+    }
+    code
+}
+
+#[test]
+fn a_list_of_alternates_that_breaks_a_rule_is_refused() {
+    let lists = [
+        json!([]),
+        json!(null),
+        json!("a-b-2"),
+        json!([7]),
+        json!(["a-b-2", "a-b-4"]),
+        json!(["a-b-2", "a-b-2"]),
+        json!(["a-b-2", "a-b"]),
+    ];
+    for list in lists {
+        let code = refused(|song| {
+            song["edits"]["treatments"][2]["alternateOverlapAssets"] = list.clone();
+        });
+        assert_eq!(code, Some(Code::ArchiveMalformed), "{list}");
+    }
+    for silent in [0, 1] {
+        let code = refused(|song| {
+            song["edits"]["treatments"][silent]["alternateOverlapAssets"] = json!(["a-b-2"]);
+        });
+        assert_eq!(code, Some(Code::ArchiveMalformed));
+    }
+}
+
+/// An alternate may have a record of how it was made, as any join. A scene may not.
+#[test]
+fn an_alternate_may_have_a_provenance_record() {
+    let (manifest, members) = several();
+    let with_record = |asset: &str| {
+        let hash = "0".repeat(64);
+        let record = json!({
+            "model": "m", "prompt": "p", "generatedAt": "2026-01-01T00:00:00Z", "sourceOptionSha256": hash,
+            "approvedBridgeSha256": hash,
+        });
+        let records = json!({"version": 1, "assets": {asset: record}}).to_string();
+        let mut manifest = manifest.clone();
+        manifest["provenance"] = json!({
+            "path": "provenance.json", "sha256": sha256(records.as_bytes()), "bytes": records.len(),
+        });
+        let text = manifest.to_string();
+        let paths: Vec<_> = members
+            .iter()
+            .map(|(name, _)| format!("audio/{name}.flac"))
+            .collect();
+        let mut files = vec![(MANIFEST, text.as_bytes())];
+        files.extend(
+            paths
+                .iter()
+                .zip(&members)
+                .map(|(path, (_, bytes))| (path.as_str(), &bytes[..])),
+        );
+        files.push(("provenance.json", records.as_bytes()));
+        open(&pack(&files, |_, size| size))
+            .map(|_| ())
+            .map_err(|refusal| refusal.message)
+    };
+    assert_eq!(with_record("a-b"), Ok(()));
+    assert_eq!(with_record("a-b-2"), Ok(()));
+    assert!(with_record("scene").unwrap_err().contains("not a join"));
+}
+
+/// The trims of a way hold for each of its sounds: the last one here is shorter than they are.
+#[test]
+fn an_alternate_that_does_not_fit_the_trims_is_refused_with_the_trims_code() {
+    let found = refused(|song| {
+        let way = &mut song["edits"]["treatments"][2];
+        way["overlapAsset"] = json!("a-b-3");
+        way["alternateOverlapAssets"] = json!(["a-b-2", "a-b"]);
+        way["sourceTrim"] = json!([11, 16]);
+        way["destinationTrim"] = json!([0, 5]);
+    });
+    assert_eq!(found, Some(Code::TrimLongerThanJoin));
 }
 
 /// Damage on the way: one byte, in every place.

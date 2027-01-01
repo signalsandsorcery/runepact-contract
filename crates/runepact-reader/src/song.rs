@@ -7,7 +7,9 @@ use std::sync::Arc;
 use runepact_core::ArtistPact;
 use serde_json::Value;
 
-use crate::rules::{ParsedStemSpec, endpoint, field, list, object, text, whole};
+use crate::rules::{
+    ParsedStemSpec, alternates as alternates_of, endpoint, field, list, object, text, whole,
+};
 use crate::seam::{SEAM_FRAMES, Seam, SeamScan};
 use crate::{Checked, damage};
 
@@ -251,6 +253,8 @@ pub struct Song {
     /// Silence after the last exit, in frames.
     pub final_silence_frames: usize,
     pub(crate) joins: BTreeMap<(Edge, Edge), Join>,
+    /// The other joins of a way, where it has several.
+    pub(crate) alternates: BTreeMap<(Edge, Edge), Vec<Join>>,
     pub(crate) multi_stem: bool,
     pub(crate) qoa_stems: bool,
     pub(crate) pact: ArtistPact,
@@ -283,8 +287,15 @@ impl Song {
     }
 
     /// The join between two edges, when the song has one. A scene meets itself only where the arrangement wraps.
+    /// It is the first one where the song has several; [`Song::alternates`] has the others.
     pub fn join(&self, from: Edge, to: Edge) -> Option<&Join> {
         self.joins.get(&(from, to))
+    }
+
+    /// The other joins between two edges, in the song's order; mostly there are none. Each time the way is taken, a
+    /// player may play [`Song::join`] or any of these. They may leave and enter the scenes at frames of their own.
+    pub fn alternates(&self, from: Edge, to: Edge) -> &[Join] {
+        self.alternates.get(&(from, to)).map_or(&[], Vec::as_slice)
     }
 
     /// The audio of `scene` between its neighbours, or `None` when the song has no such joins or they leave the
@@ -377,7 +388,7 @@ impl Song {
             return damage("the arrangement is empty");
         };
 
-        let mut joins = BTreeMap::new();
+        let (mut joins, mut alternates) = (BTreeMap::new(), BTreeMap::new());
         for row in list(edits, "treatments")? {
             let raw_from = endpoint(field(row, "from")?)?;
             let raw_to = endpoint(field(row, "to")?)?;
@@ -397,6 +408,18 @@ impl Song {
                 enter_at: at("destinationTrim", 1)?,
                 stems: build_stems(join_stems.get(&stem_key))?,
             };
+            let others = alternates_of(row)?.into_iter().map(|asset| {
+                Ok(Join {
+                    clip: clip(asset)?,
+                    leave_at: join.leave_at,
+                    enter_at: join.enter_at,
+                    stems: Vec::new(),
+                })
+            });
+            let others = others.collect::<Checked<Vec<_>>>()?;
+            if !others.is_empty() {
+                alternates.insert(key, others);
+            }
             if joins.insert(key, join).is_some() {
                 return damage("two joins between the same scenes");
             }
@@ -419,6 +442,7 @@ impl Song {
             stay: None,
             final_silence_frames,
             joins,
+            alternates,
             multi_stem,
             qoa_stems,
             pact: ArtistPact::default(),
