@@ -19,9 +19,9 @@ use crate::rules::{
     parse_chunk_table_meta, parse_flac_profile_metadata, parse_qoa_profile_header, play_order,
     text, trims_by_lengths, validate_provenance_bytes, whole,
 };
+use crate::seam::{SEAM_FRAMES, Seam, SeamScan};
 use crate::song::{
-    AudioCodec, CHANNELS, Edge, ParsedSceneMeta, RATE, SEAM_FRAMES, Stay, parse_scene_meta,
-    stay_frames,
+    AudioCodec, CHANNELS, Edge, ParsedSceneMeta, RATE, Stay, parse_scene_meta, stay_frames,
 };
 use crate::v1_open::{self, JoinSound};
 use crate::vfs::{ReadAt, ReadAtError};
@@ -880,7 +880,7 @@ pub fn open_streaming_with<R: ReadAt>(
     cache_budget_bytes: usize,
     limits: &Limits,
 ) -> Result<StreamingSong<R>, Refusal> {
-    open_streaming_impl(source, cache_budget_bytes, limits, false)
+    open_streaming_impl(source, cache_budget_bytes, limits, Opening::Whole)
 }
 
 /// Opens a `.sasplay` archive for bounded-RAM streaming, deferring per-entry 64 KiB streaming SHA-256 and CRC-32
@@ -895,6 +895,7 @@ pub fn open_streaming_with<R: ReadAt>(
 /// Of a Runepact 1.x song, opening reads the directory and the manifest only. A member that has `chunkSha256` is read a piece
 /// of 1 MiB at a time, and each is checked before anything of it is decoded. A member without is read and checked as a whole
 /// when it is first asked for. A song of one scene is read at once: how it meets itself depends on all of its sound.
+/// [`open_streaming_unlooped_with`] does not wait for that.
 pub fn open_streaming_lazy<R: ReadAt>(
     source: R,
     cache_budget_bytes: usize,
@@ -908,7 +909,30 @@ pub fn open_streaming_lazy_with<R: ReadAt>(
     cache_budget_bytes: usize,
     limits: &Limits,
 ) -> Result<StreamingSong<R>, Refusal> {
-    open_streaming_impl(source, cache_budget_bytes, limits, true)
+    open_streaming_impl(source, cache_budget_bytes, limits, Opening::Lazy)
+}
+
+/// [`open_streaming_lazy_with`] for a song that plays while it arrives: a song of one scene is not read for its loop either.
+///
+/// Where such a song brings no join of its scene to itself, and the scene is long enough for a fade,
+/// [`StreamingSong::join`] has none for that pair. A [`SeamScan`](crate::SeamScan) of the scene tells it once all of the scene
+/// is there. A player needs it at the earliest [`SEAM_FRAMES`](crate::SEAM_FRAMES) before the scene's end. An arrangement of
+/// several steps that ends with the scene it began with is opened as by [`open_streaming_lazy_with`].
+pub fn open_streaming_unlooped_with<R: ReadAt>(
+    source: R,
+    cache_budget_bytes: usize,
+    limits: &Limits,
+) -> Result<StreamingSong<R>, Refusal> {
+    open_streaming_impl(source, cache_budget_bytes, limits, Opening::Unlooped)
+}
+
+/// How much of a song is read and checked when it opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    Whole,
+    Lazy,
+    /// Lazy, and the loop of a song of one scene is left to the caller.
+    Unlooped,
 }
 
 fn fault_to_refusal(fault: Fault, version: Option<i64>) -> Refusal {
@@ -932,7 +956,7 @@ fn open_streaming_impl<R: ReadAt>(
     source: R,
     cache_budget_bytes: usize,
     limits: &Limits,
-    lazy_hashes: bool,
+    opening: Opening,
 ) -> Result<StreamingSong<R>, Refusal> {
     if source.len() > limits.stored_bytes {
         return Err(Refusal {
@@ -945,18 +969,12 @@ fn open_streaming_impl<R: ReadAt>(
         });
     }
     if v1_open::looks_like_v1_open(&source) {
-        return build_v1_streaming(source, cache_budget_bytes, limits, lazy_hashes)
+        return build_v1_streaming(source, cache_budget_bytes, limits, opening)
             .map_err(|fault| fault_to_refusal(fault, None));
     }
     let mut version = archive::learn_version_at(&source);
-    build_streaming(
-        source,
-        cache_budget_bytes,
-        limits,
-        lazy_hashes,
-        &mut version,
-    )
-    .map_err(|fault| fault_to_refusal(fault, version))
+    build_streaming(source, cache_budget_bytes, limits, opening, &mut version)
+        .map_err(|fault| fault_to_refusal(fault, version))
 }
 
 fn refused(refusal: Refusal) -> Fault {
@@ -1033,8 +1051,9 @@ fn build_v1_streaming<R: ReadAt>(
     source: R,
     cache_budget_bytes: usize,
     limits: &Limits,
-    lazy: bool,
+    opening: Opening,
 ) -> Checked<StreamingSong<R>> {
+    let lazy = opening != Opening::Whole;
     let (manifest, members) = archive::read_open_index_at(&source)?;
     let work = v1_open::parse_manifest(&manifest).map_err(refused)?;
     let plan = v1_open::plan(&work, limits).map_err(refused)?;
@@ -1147,6 +1166,7 @@ fn build_v1_streaming<R: ReadAt>(
     }
     if let [only] = *built.order
         && !built.joins.contains_key(&(Some(only), Some(only)))
+        && !(opening == Opening::Unlooped && built.may_fade(only))
     {
         let seam = built.compute_self_seam(only)?;
         built.joins.insert((Some(only), Some(only)), seam);
@@ -1182,9 +1202,10 @@ fn build_streaming<R: ReadAt>(
     source: R,
     cache_budget_bytes: usize,
     limits: &Limits,
-    lazy_hashes: bool,
+    opening: Opening,
     version: &mut Option<i64>,
 ) -> Checked<StreamingSong<R>> {
+    let lazy_hashes = opening != Opening::Whole;
     let peeked = archive::peek_at(&source);
     let large = peeked
         .as_ref()
@@ -1536,7 +1557,8 @@ fn build_streaming<R: ReadAt>(
         pieces: None,
     };
 
-    if first == last && !built.joins.contains_key(&(Some(last), Some(first))) {
+    let unlooped = opening == Opening::Unlooped && built.order.len() == 1 && built.may_fade(first);
+    if first == last && !unlooped && !built.joins.contains_key(&(Some(last), Some(first))) {
         let seam = built.compute_self_seam(first)?;
         built.joins.insert((Some(last), Some(first)), seam);
         built.cache.clear();
@@ -2524,100 +2546,60 @@ impl<R: ReadAt> StreamingSong<R> {
         (start, left.min(MADE_BLOCK_FRAMES) as usize)
     }
 
+    /// Whether the scene is long enough for a fade where it meets itself. Only then does its loop depend on its sound.
+    fn may_fade(&self, scene_idx: usize) -> bool {
+        self.scenes[scene_idx].frames as usize >= 2 * SEAM_FRAMES
+    }
+
     /// Streams `scenes[scene_idx]` in bounded 4096-frame windows to compute the self-loop seam
     /// without allocating the scene's audio in RAM.
     fn compute_self_seam(&mut self, scene_idx: usize) -> Checked<StreamingJoin> {
         let entry_idx = self.scenes[scene_idx].entry_index;
         let frames = self.scenes[scene_idx].frames as usize;
-        if frames < 2 * SEAM_FRAMES {
-            return Ok(StreamingJoin {
-                entry_index: None,
-                frames: 0,
-                leave_at: frames,
-                enter_at: 0,
-                stems: Vec::new(),
-                seam_samples: None,
-            });
-        }
-
-        let to_i16 = |x: f32| (x * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16;
-        let mut head = vec![0.0f32; SEAM_FRAMES * CHANNELS];
-        let got_head = self.read_audio_frames_checked(EntryRef::Index(entry_idx), 0, &mut head)?;
-        if got_head != SEAM_FRAMES {
-            return damage("truncated scene head while computing self-loop seam");
-        }
-        let mut tail = vec![0.0f32; SEAM_FRAMES * CHANNELS];
-        let got_tail = self.read_audio_frames_checked(
-            EntryRef::Index(entry_idx),
-            (frames - SEAM_FRAMES) as u64,
-            &mut tail,
-        )?;
-        if got_tail != SEAM_FRAMES {
-            return damage("truncated scene tail while computing self-loop seam");
-        }
-
-        let mut max_inner = 0i32;
-        let mut prev: Option<[i16; 2]> = None;
-        let mut window = vec![0.0f32; 4096 * CHANNELS];
-        let mut pos = 0u64;
-        while pos < frames as u64 {
-            let n = self.read_audio_frames_checked(EntryRef::Index(entry_idx), pos, &mut window)?;
-            if n == 0 {
-                break;
-            }
-            for f in 0..n {
-                let cur = [
-                    to_i16(window[f * CHANNELS]),
-                    to_i16(window[f * CHANNELS + 1]),
-                ];
-                if let Some(p) = prev {
-                    max_inner = max_inner
-                        .max((i32::from(cur[0]) - i32::from(p[0])).abs())
-                        .max((i32::from(cur[1]) - i32::from(p[1])).abs());
+        let mut seam = Seam::Cut;
+        if self.may_fade(scene_idx) {
+            let to_i16 = |x: f32| (x * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16;
+            let mut scan = SeamScan::new(frames);
+            let mut window = vec![0.0f32; 4096 * CHANNELS];
+            let mut whole = Vec::with_capacity(4096);
+            let mut pos = 0;
+            while pos < frames {
+                let n = self.read_audio_frames_checked(
+                    EntryRef::Index(entry_idx),
+                    pos as u64,
+                    &mut window,
+                )?;
+                if n == 0 {
+                    break;
                 }
-                prev = Some(cur);
+                let read = window[..n * CHANNELS].as_chunks::<CHANNELS>().0;
+                whole.clear();
+                whole.extend(read.iter().map(|frame| frame.map(to_i16)));
+                scan.add(&whole);
+                pos += n;
             }
-            pos += n as u64;
+            let Some(found) = scan.finish() else {
+                return damage("truncated scene while computing self-loop seam");
+            };
+            seam = found;
         }
-
-        let first_pair = [to_i16(head[0]), to_i16(head[1])];
-        let last_pair = [
-            to_i16(tail[(SEAM_FRAMES - 1) * CHANNELS]),
-            to_i16(tail[(SEAM_FRAMES - 1) * CHANNELS + 1]),
-        ];
-        let jump = (i32::from(first_pair[0]) - i32::from(last_pair[0]))
-            .abs()
-            .max((i32::from(first_pair[1]) - i32::from(last_pair[1])).abs());
-
-        if jump <= max_inner {
-            return Ok(StreamingJoin {
-                entry_index: None,
-                frames: 0,
-                leave_at: frames,
-                enter_at: 0,
-                stems: Vec::new(),
-                seam_samples: None,
-            });
-        }
-
-        let end = SEAM_FRAMES as i64 - 1;
-        let faded: Box<[f32]> = (0..SEAM_FRAMES * CHANNELS)
-            .map(|at| {
-                let along = (at / CHANNELS) as i64;
-                let mixed = i64::from(to_i16(tail[at])) * (end - along)
-                    + i64::from(to_i16(head[at])) * along;
-                let s = (mixed.signum() * ((mixed.abs() + end / 2) / end)) as i16;
-                f32::from(s) * (1.0 / 32_768.0)
-            })
-            .collect();
-
+        let (leave_at, enter_at, faded) = match seam {
+            Seam::Cut => (frames, 0, None),
+            Seam::Fade(faded) => (frames - SEAM_FRAMES, SEAM_FRAMES, Some(faded)),
+        };
+        let seam_samples: Option<Box<[f32]>> = faded.map(|faded| {
+            let samples = faded.as_flattened().iter();
+            samples.map(|&s| f32::from(s) * (1.0 / 32_768.0)).collect()
+        });
         Ok(StreamingJoin {
             entry_index: None,
-            frames: SEAM_FRAMES as u64,
-            leave_at: frames - SEAM_FRAMES,
-            enter_at: SEAM_FRAMES,
+            frames: seam_samples
+                .as_ref()
+                .map_or(0, |s| (s.len() / CHANNELS) as u64),
+            leave_at,
+            enter_at,
             stems: Vec::new(),
-            seam_samples: Some(faded),
+            seam_samples,
         })
     }
 

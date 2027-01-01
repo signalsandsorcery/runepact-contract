@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 
 use runepact_container::{progressive_chunk_hashes, sha256_hex, write_sasplay_archive};
 use runepact_reader::{
-    CHANNELS, Code, Edge, Limits, RATE, ReadAt, ReadAtError, Refusal, Song, StreamingSong, open,
-    open_streaming, open_streaming_lazy, open_streaming_lazy_with, open_with,
+    CHANNELS, Code, Edge, Limits, RATE, ReadAt, ReadAtError, Refusal, Seam, SeamScan, Song,
+    StreamingSong, open, open_streaming, open_streaming_lazy, open_streaming_lazy_with,
+    open_streaming_unlooped_with, open_with,
 };
 use serde_json::{Value, json};
 
@@ -540,6 +541,125 @@ fn a_song_of_one_scene_meets_itself_as_when_it_is_read_whole() {
         let song = open(&bytes).unwrap();
         assert_eq!(song.join(Some(0), Some(0)).unwrap().clip.frames(), fades);
         same(&song, &mut open_streaming_lazy(&bytes[..], 0).unwrap(), 512);
+    }
+}
+
+/// A song of one scene with this sound.
+fn alone(sound: &[i32]) -> Vec<u8> {
+    let mut b = Builder {
+        members: BTreeMap::new(),
+    };
+    let frames = sound.len() / CHANNELS;
+    let asset = b.asset("only", flac(sound, 4096), frames, true);
+    let only = node("only", baked("stereo-master", &[asset]));
+    pack(&["only"], &[only], &[], &b.members)
+}
+
+#[test]
+fn the_loop_of_a_song_of_one_scene_is_found_from_its_pieces() {
+    let ramp = |frames: i32| -> Vec<i32> {
+        (0..frames)
+            .flat_map(|at| [at * 4 - 9_000, 9_000 - at * 3])
+            .collect()
+    };
+    let mut right_only = vec![0; 10_000];
+    right_only[9_999] = 900;
+    right_only[9_997] = 450;
+    for (sound, fades) in [
+        (ramp(5_000), true),
+        (ramp(960), true),
+        (ramp(959), false),
+        (noise(5_000, 3, 50), false),
+        (right_only, true),
+    ] {
+        let bytes = alone(&sound);
+        let song = open(&bytes).unwrap();
+        let whole = song.join(Some(0), Some(0)).unwrap();
+        assert_eq!(whole.clip.frames() > 0, fades);
+        let scene = song.scenes[0].clip.samples().as_chunks::<CHANNELS>().0;
+        for piece in [1, 7, 479, 480, 481, 4096, scene.len()] {
+            let mut scan = SeamScan::new(scene.len());
+            for piece in scene.chunks(piece) {
+                assert_eq!(scan.clone().finish(), None);
+                scan.add(piece);
+                scan.add(&[]);
+            }
+            match scan.clone().finish().unwrap() {
+                Seam::Cut => assert!(!fades),
+                Seam::Fade(faded) => assert_eq!(faded.as_flattened(), whole.clip.samples()),
+            }
+            scan.add(&scene[..1]);
+            assert_eq!(scan.finish(), None);
+        }
+    }
+}
+
+#[test]
+fn a_loop_s_fade_and_its_limit_are_these() {
+    let seam = |scene: &[[i16; 2]]| {
+        let mut scan = SeamScan::new(scene.len());
+        scan.add(scene);
+        scan.finish().unwrap()
+    };
+    // The jump back to the first frame is as large as the largest step inside: clean. One more: not.
+    let mut scene = vec![[0, 0]; 1_000];
+    scene[500..].fill([0, 700]);
+    assert_eq!(seam(&scene), Seam::Cut);
+    scene[999] = [0, 701];
+    scene[998] = [0, 700];
+    let Seam::Fade(faded) = seam(&scene) else {
+        panic!("a jump of 701 after steps of 700 fades");
+    };
+    assert_eq!((faded[0], faded[479]), ([0, 700], [0, 0]));
+
+    let scene: Vec<[i16; 2]> = (0..1_000)
+        .map(|at| [at * 31 - 9_001, 8_009 - at * 17])
+        .collect();
+    let Seam::Fade(faded) = seam(&scene) else {
+        panic!("a ramp fades");
+    };
+    for (at, frame) in faded.iter().enumerate() {
+        for channel in 0..CHANNELS {
+            let (out, into) = (scene[520 + at][channel], scene[at][channel]);
+            let mixed = (f64::from(out) * (479 - at) as f64 + f64::from(into) * at as f64) / 479.0;
+            assert_eq!(f64::from(frame[channel]), mixed.round(), "{at}");
+        }
+    }
+}
+
+#[test]
+fn a_song_of_one_scene_opens_without_its_sound_when_its_loop_is_left_out() {
+    let limits = Limits::default();
+    let bytes = alone(&noise(600_000, 1, 90));
+    assert!(bytes.len() > 2 * PIECE);
+    let mut streamed = open_streaming_unlooped_with(Line::new(&bytes), 0, &limits).unwrap();
+    let read = streamed.source().total();
+    assert!(read < 64 * 1024, "{read}");
+    assert!(streamed.join(Some(0), Some(0)).is_none());
+    let mut with_loop = open_streaming_lazy(&bytes[..], 0).unwrap();
+    assert!(with_loop.join(Some(0), Some(0)).is_some());
+    assert_eq!(
+        read_entry(&mut streamed, 0, 4096).unwrap(),
+        read_entry(&mut with_loop, 0, 4096).unwrap()
+    );
+
+    // The shortest that fades.
+    let shortest = alone(&(0..960).flat_map(|at| [at * 9, 0]).collect::<Vec<i32>>());
+    let streamed = open_streaming_unlooped_with(&shortest[..], 0, &limits).unwrap();
+    assert!(streamed.join(Some(0), Some(0)).is_none());
+    let whole = open(&shortest).unwrap();
+    assert_eq!(whole.join(Some(0), Some(0)).unwrap().clip.frames(), 480);
+    same(
+        &whole,
+        &mut open_streaming_lazy(&shortest[..], 0).unwrap(),
+        512,
+    );
+
+    // Too short to fade: known without its sound. Several scenes: as ever.
+    for bytes in [alone(&noise(959, 1, 90)), song()] {
+        let whole = open(&bytes).unwrap();
+        let mut streamed = open_streaming_unlooped_with(&bytes[..], 0, &limits).unwrap();
+        same(&whole, &mut streamed, 512);
     }
 }
 

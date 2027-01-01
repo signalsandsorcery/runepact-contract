@@ -4,7 +4,8 @@
 use std::cell::RefCell;
 
 use runepact_reader::{
-    Code, Limits, ReadAt, ReadAtError, StreamingSong, open_streaming_lazy_with, open_with,
+    Code, Limits, ReadAt, ReadAtError, StreamingSong, open_streaming_lazy_with,
+    open_streaming_unlooped_with, open_with,
 };
 use runepact_writer::{AudioFormat, Scene, Song, Stay, WriteOptions, quiet_ends, write_extended};
 
@@ -27,8 +28,14 @@ impl ReadAt for Watched {
 }
 
 fn song(codec: AudioFormat) -> Vec<u8> {
+    ordered(codec, &[0, 1, 2])
+}
+
+/// A song of the first scenes, in this order.
+fn ordered(codec: AudioFormat, order: &[usize]) -> Vec<u8> {
     let stay = 96_000..192_000;
-    let sounds: Vec<Vec<i16>> = [FIRST, 240_000, 264_000]
+    let used = order.iter().max().map_or(0, |last| last + 1);
+    let sounds: Vec<Vec<i16>> = [FIRST, 240_000, 264_000][..used]
         .iter()
         .enumerate()
         .map(|(seed, &frames)| {
@@ -50,7 +57,7 @@ fn song(codec: AudioFormat) -> Vec<u8> {
     let song = Song {
         id: "a-song",
         scenes,
-        order: vec![0, 1, 2],
+        order: order.to_vec(),
         joins: vec![],
         stay: Stay {
             place: 0,
@@ -234,4 +241,34 @@ fn with_manifest_text(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
     }
     assert_eq!(changed, 2);
     out
+}
+
+#[test]
+fn the_loop_of_one_scene_can_be_left_out_and_only_that_one() {
+    for (order, left_out) in [(&[0][..], true), (&[0, 1, 0], false)] {
+        let bytes = ordered(AudioFormat::Flac, order);
+        assert!(
+            open_with(&bytes, &limits())
+                .unwrap()
+                .join(Some(0), Some(0))
+                .is_some()
+        );
+        let watched = || Watched {
+            bytes: bytes.clone(),
+            reads: RefCell::default(),
+        };
+        let lazy = open_streaming_lazy_with(watched(), 0, &limits()).unwrap();
+        assert!(lazy.join(Some(0), Some(0)).is_some());
+        let unlooped = open_streaming_unlooped_with(watched(), 0, &limits()).unwrap();
+        assert_eq!(unlooped.join(Some(0), Some(0)).is_none(), left_out);
+        let read = |song: &StreamingSong<Watched>| -> usize {
+            song.source()
+                .reads
+                .borrow()
+                .iter()
+                .map(|(_, len)| len)
+                .sum()
+        };
+        assert_eq!(read(&unlooped) * 2 < read(&lazy), left_out);
+    }
 }
