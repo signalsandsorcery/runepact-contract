@@ -1,0 +1,21 @@
+[package]
+name = "runepact-mir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["audio", "analysis", "onset-detection", "loudness", "no-std"]
+categories = ["multimedia::audio", "no-std"]
+publish = false
+description = "Measures energy, density, tension and warmth of a song's scenes, and when its drums, voice and sub-bass sound, in musical ticks."
+readme = "README.md"
+
+[dependencies]
+# The same result on every machine: the standard library's sine and logarithm are the platform's own.
+libm = "0.2"
+runepact-core = { path = "../runepact-core" }
+
+[dev-dependencies]
+serde_json = "1"

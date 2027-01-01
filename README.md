@@ -18,6 +18,7 @@ A listener who does nothing hears the song as it was arranged. A player may also
 |---|---|
 | [`runepact-reader`](crates/runepact-reader) | Open a song. Checks the file, every hash and every transition, and decodes the audio. Reads format versions 2 and 3 ([v3 JSON Schema](v3/schema.json)), and songs of the [1.0 protocol](docs/SPECIFICATION.md) whose scenes have 48 kHz FLAC audio. |
 | [`runepact-writer`](crates/runepact-writer) | Make a song from scenes as samples (`auto_stay`, `equal_power_join`, `write_with_meta`, and `render_for_duration` for exact-length video/cue cuts). Writes format version 3 ([v3 JSON Schema](v3/schema.json)). |
+| [`runepact-mir`](crates/runepact-mir) | Measure scenes: energy, density, tension and warmth, and when drums, voice and sub-bass sound, in ticks. The same bits on every computer and in a browser. |
 | [`python/runepact`](python/) | Zero-dependency Python SDK & CLI (`python3 -m runepact pack / inspect / cut`) so third-party AI audio generators, stem splitters, and DAW scripts can emit verified `.sasplay` archives in 10 lines of Python. |
 | [`transition-conditioning`](v3/transition-conditioning.schema.json) | Model-agnostic JSON Schema (*"AI as the Seam"*) for pluggable third-party transition and inpaint generators. |
 | [Conformance kit](conformance/) | 52 generated songs to check a reader of your own: eight that play, and 44 that must be refused, each with its code. |
