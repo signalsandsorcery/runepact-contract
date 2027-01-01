@@ -5,6 +5,7 @@ members = [
     "crates/runepact-core",
     "crates/runepact-wire",
     "crates/runepact-container",
+    "crates/runepact-mir",
     "crates/runepact-reader",
     "crates/runepact-writer",
 ]

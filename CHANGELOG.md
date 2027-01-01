@@ -6,6 +6,9 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 
 ### Added
 
+- `runepact-mir`, a new crate, not on crates.io yet: measures a song's scenes for the `expression` and `occupancy` of a
+  Runepact work, in ticks and without a model. Vocal windows and drum strikes come only from a voice and drums given by
+  themselves. The numbers are the same bits on every computer and in a browser.
 - `runepact-reader`: `open_streaming` and `open_streaming_lazy` read Runepact 1.x songs. Before, only `open` did. The lazy one
   reads the directory and the manifest, and then each member a piece of 1 MiB at a time, checked against its `chunkSha256`
   before anything of it is decoded. A scene that is the sum of several members, and a join that is a fade, are made when
