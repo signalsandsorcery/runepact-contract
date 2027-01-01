@@ -29,7 +29,7 @@ A listener who does nothing hears the song as it was arranged. A player may also
 - **Version 3 ([`v3/schema.json`](v3/schema.json))** is the current `.sasplay` published song format: a single stored-ZIP archive holding `manifest.json` (`proposalVersion: 3`) and 48 kHz 16-bit stereo FLAC audio members. Plain songs hold 3 scenes (16 archive members); songs listing `large-archive-v1` hold 1 to 15 scenes with chunked FLAC hashes and optional `provenance.json`.
 - **Version 2** uses the same stored-ZIP manifest structure with WAV audio members instead of FLAC. `runepact-reader` still opens version 2 archives.
 - **Version 1 ([`v1/schema.json`](v1/schema.json))** is a historical multi-stem loose-file draft (`contractVersion: "0.1.0-draft"`) parsed by the `runepact` crate. It is separate from the playable `.sasplay` format.
-- **Protocol 1.0 ([`docs/SPECIFICATION.md`](docs/SPECIFICATION.md))** is a newer, wider design (`protocolVersion: "1.0.0"`), not the version 1 above. In this repository, `runepact-reader`'s `open` and `open_with` read its `.sasplay` songs; the `open_streaming` functions and the release on crates.io do not.
+- **Protocol 1.0 ([`docs/SPECIFICATION.md`](docs/SPECIFICATION.md))** is a newer, wider design (`protocolVersion: "1.0.0"`), not the version 1 above. In this repository, `runepact-reader` reads its `.sasplay` songs, whole and while they arrive; the release on crates.io does not yet.
 - **Note on extensions:** Published/player songs in this format are `.sasplay` stored-ZIP archives; authoring project files use `.sasproj`.
 
 ## Open a song
