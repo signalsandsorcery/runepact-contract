@@ -468,14 +468,10 @@ pub(crate) fn plan(work: &RunepactWork, limits: &Limits) -> Result<Plan, Refusal
             if f == t || joins.contains_key(&(f, t)) {
                 continue;
             }
-            let curve = if f.is_none() || t.is_none() {
-                JoinCurve::Linear
-            } else {
-                JoinCurve::EqualPower
-            };
+            // Scenes that follow each other share the music under the join: at equal power it would be 3 dB louder.
             joins.insert(
                 (f, t),
-                parametric_join(length(f), length(t), SEAM_FRAMES, curve),
+                parametric_join(length(f), length(t), SEAM_FRAMES, JoinCurve::Linear),
             );
         }
     }
@@ -832,5 +828,14 @@ mod tests {
         let z_idx = song.order[0];
         // Both role buses (`3000 + 4500 = 7500`) must be summed in z_intro's decoded clip!
         assert_eq!(song.scenes[z_idx].clip.samples()[0], 7_500);
+
+        // The jump that no edge names is a straight fade: two scenes together are never louder than the louder one.
+        let peak = |from: usize, to: usize| {
+            let join = song.join(Some(from), Some(to)).expect("join");
+            join.clip.samples().iter().copied().max().expect("samples")
+        };
+        assert_eq!(peak(song.order[2], z_idx), 7_500);
+        // The curve that an edge names stays: 7,500 and 2,000 at equal power.
+        assert_eq!(peak(z_idx, song.order[1]), 7_762);
     }
 }

@@ -27,6 +27,11 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 - The READMEs say what reads and writes the songs of today, and `runepact`, the parser of the first draft, has one of
   its own. Their examples are tests.
 
+### Changed
+
+- `runepact-reader`: in a Runepact 1.x song, a jump between two scenes that no edge names is a linear fade of 10 ms. It was an
+  equal-power one, which is 3 dB louder where both scenes have the same music there.
+
 ## runepact-reader 0.1.0 (2026-12-24)
 
 First release of `runepact-reader`, which reads a whole `.sasplay` song. The library `runepact` is unchanged since 0.1.0.

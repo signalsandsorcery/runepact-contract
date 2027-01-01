@@ -16,7 +16,7 @@ Runepact 1.0 is an open, vendor-neutral musical protocol and container specifica
    - `aot-generative` (ahead-of-time `MusicalConditioningPacket` boundary-value problem)
    - `symbolic-score` (rational-tick note/MPE events + abstract `patchFamily`)
    - `baked-audio` (codec-tagged slices where sample rates, de-click trims, and `flac`-only `4096`-frame chunk alignment live)
-   - `parametric-join` (zero-byte beat-aligned `equal-power`, `linear`, or `hard-cut` join)
+   - `parametric-join` (zero-byte beat-aligned `equal-power`, `linear`, or `hard-cut` join). Use `linear` where both sides have the same music under the join, as scenes that follow each other do: `equal-power` is 3 dB louder there. `runepact-reader` joins two scenes that no edge names with a `linear` fade of 10 ms
    Vendor-specific parameters live strictly inside `"vendor": { "<reverse-dns>": { ... } }` (`SysEx` isolation) and are safely ignorable by every other producer and consumer.
 3. **Layer 3 · `runepact-wire` (Live Bidirectional Protocol):** Transport-independent messages and state machines (`HorizonClock`, `MusicalIntent`, 4-stage `QualityTier` load-shedding with 10-second anti-flutter promotion cooldown, and the 4-step `MaterializationSession` handshake: `OfferHorizon -> AckLeadTime / DeclineUnsupported -> StageReady -> CommitAtCutoff | ShedDownLadder | HoldSafeLoop`).
 4. **Layer 4 · `runepact-container` (Container & Seed Profiles):**
