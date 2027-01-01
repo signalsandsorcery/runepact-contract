@@ -77,6 +77,12 @@ cargo test --locked --workspace
 
 [Changelog](CHANGELOG.md) · [Notes for contributors](AGENTS.md)
 
+## Questions, bugs and changes
+
+Ask in [Discussions](https://github.com/orgs/signalsandsorcery/discussions). Report a bug in [this repository's issues](https://github.com/signalsandsorcery/runepact-contract/issues).
+Before you send a change, read [how to contribute](https://github.com/signalsandsorcery/.github/blob/main/CONTRIBUTING.md). A security problem goes by
+[this way](https://github.com/signalsandsorcery/.github/blob/main/SECURITY.md), not into an issue.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
