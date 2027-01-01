@@ -188,12 +188,15 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
     let mut node_milli_bpm = BTreeMap::new();
     let mut node_safe_loop = BTreeMap::new();
 
+    let mut node_declaration_ids = Vec::with_capacity(work.nodes.len());
+
     for node in &work.nodes {
+        node_declaration_ids.push(node.id.clone());
         node_milli_bpm.insert(node.id.clone(), node.milli_bpm);
         if let Some(span) = node.safe_loop_span {
             node_safe_loop.insert(node.id.clone(), span);
         }
-        let baked = node
+        let flac_assets: Vec<_> = node
             .realizations
             .iter()
             .find_map(|r| match r {
@@ -202,7 +205,11 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
                     assets,
                     ..
                 } if *sample_rate_hz == RATE => {
-                    assets.iter().find(|a| a.codec == CoreAudioCodec::Flac)
+                    let matching: Vec<_> = assets
+                        .iter()
+                        .filter(|a| a.codec == CoreAudioCodec::Flac)
+                        .collect();
+                    (!matching.is_empty()).then_some(matching)
                 }
                 _ => None,
             })
@@ -213,17 +220,45 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
                     node.id
                 ),
             })?;
-        let raw = opened.member(&baked.uri).ok_or_else(|| Refusal {
-            code: Some(Code::ArchiveMalformed),
-            message: format!("missing referenced member '{}'", baked.uri),
-        })?;
-        let clip = decode_flac_member(
-            &baked.uri,
-            raw,
-            baked.frame_count,
-            limits,
-            &mut decoded_frames,
-        )?;
+
+        let mut bus_clips = Vec::with_capacity(flac_assets.len());
+        let mut max_trim_start = 0usize;
+        for asset in &flac_assets {
+            let raw = opened.member(&asset.uri).ok_or_else(|| Refusal {
+                code: Some(Code::ArchiveMalformed),
+                message: format!("missing referenced member '{}'", asset.uri),
+            })?;
+            bus_clips.push(decode_flac_member(
+                &asset.uri,
+                raw,
+                asset.frame_count,
+                limits,
+                &mut decoded_frames,
+            )?);
+            max_trim_start =
+                max_trim_start.max(usize::try_from(asset.trim_start_frames).unwrap_or(0));
+        }
+
+        let clip = if bus_clips.len() == 1 {
+            bus_clips.pop().expect("len == 1")
+        } else {
+            let max_samples = bus_clips
+                .iter()
+                .map(|c| c.samples().len())
+                .max()
+                .unwrap_or(0);
+            let mut mixed = vec![0i32; max_samples];
+            for c in &bus_clips {
+                for (dst, &s) in mixed.iter_mut().zip(c.samples().iter()) {
+                    *dst += i32::from(s);
+                }
+            }
+            let clamped: Vec<i16> = mixed
+                .into_iter()
+                .map(|v| v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16)
+                .collect();
+            Clip::new(clamped.into())
+        };
         let tags = node
             .extensions
             .get("tags")
@@ -247,7 +282,7 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
             RATE,
         ))
         .unwrap_or(0)
-        .max(usize::try_from(baked.trim_start_frames).unwrap_or(0));
+        .max(max_trim_start);
         let tail_frames = usize::try_from(ticks_to_frames(
             node.post_exit_tail_ticks,
             tpq,
@@ -285,12 +320,32 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
                 .collect()
         })
         .unwrap_or_default();
-    if order.is_empty()
-        && let Some(entry_idx) = index_of(&work.entry_node)
-    {
-        order.push(entry_idx);
-        for idx in 0..scenes.len() {
-            if idx != entry_idx {
+    if order.is_empty() && index_of(&work.entry_node).is_some() {
+        let mut visited_ids = std::collections::BTreeSet::new();
+        let mut cur_id = Some(work.entry_node.as_str());
+        while let Some(cid) = cur_id {
+            if !visited_ids.insert(cid) {
+                break;
+            }
+            if let Some(idx) = index_of(cid) {
+                order.push(idx);
+            }
+            cur_id = work
+                .edges
+                .iter()
+                .filter(|e| {
+                    e.from == cid
+                        && e.to != SILENCE_NODE_ID
+                        && e.to != cid
+                        && !visited_ids.contains(e.to.as_str())
+                })
+                .map(|e| e.to.as_str())
+                .next();
+        }
+        for decl_id in &node_declaration_ids {
+            if visited_ids.insert(decl_id.as_str())
+                && let Some(idx) = index_of(decl_id)
+            {
                 order.push(idx);
             }
         }
@@ -547,5 +602,146 @@ mod tests {
         let bytes = write_sasplay_archive(&work, &assets).unwrap();
         let err = open(&bytes).expect_err("must refuse unknown extensionsRequired");
         assert_eq!(err.code, Some(Code::UnknownRequiredFeature));
+    }
+
+    #[test]
+    fn mixes_all_role_buses_and_follows_graph_edges_from_entry_node_when_default_route_omitted() {
+        use runepact_container::{sha256_hex, write_sasplay_archive};
+        use runepact_core::{
+            AudioCodec, BakedAudioAsset, BusLayout, EdgeQuantization, FormEdge, FormNode,
+            JoinCurve, MeterSpec, RealizationSpec, RoleId, RunepactWork,
+        };
+        use scriptorium_flac::encode_stereo;
+        use std::collections::BTreeMap;
+
+        let frames = 4096usize;
+        let flac_const = |val: i16| {
+            let pcm = vec![i32::from(val); frames * 2];
+            encode_stereo(&pcm, 48_000, 16, 4096).expect("encode flac")
+        };
+        let z_drums = flac_const(3_000);
+        let z_synth = flac_const(4_500);
+        let m_mix = flac_const(2_000);
+        let a_mix = flac_const(1_000);
+
+        let make_node = |id: &str, layout: BusLayout, assets: Vec<BakedAudioAsset>| FormNode {
+            id: id.into(),
+            title: Some(id.to_uppercase()),
+            milli_bpm: 120_000,
+            tempo_curve: None,
+            meter: MeterSpec {
+                numerator: 4,
+                denominator: 4,
+                groupings: Vec::new(),
+            },
+            length_ticks: 1_920,
+            pre_entry_ticks: 0,
+            post_exit_tail_ticks: 0,
+            safe_loop_span: None,
+            cue_markers: BTreeMap::new(),
+            harmonic_map: Default::default(),
+            occupancy: Default::default(),
+            expression: Default::default(),
+            realizations: vec![RealizationSpec::BakedAudio {
+                bus_layout: layout,
+                sample_rate_hz: 48_000,
+                assets,
+            }],
+            extensions: BTreeMap::new(),
+        };
+
+        let asset = |id: &str, uri: &str, role: Option<RoleId>, bytes: &[u8]| BakedAudioAsset {
+            asset_id: id.into(),
+            uri: uri.into(),
+            codec: AudioCodec::Flac,
+            role,
+            spatial: None,
+            first_sample: 0,
+            trim_start_frames: 0,
+            frame_count: frames as u64,
+            sha256: sha256_hex(bytes),
+            chunk_sha256: Vec::new(),
+        };
+
+        // Node IDs intentionally reverse-alphabetical (`z_intro -> m_bridge -> a_outro`)
+        // to prove hands-off route follows graph edges rather than alphabetical node ID sort.
+        let work = RunepactWork {
+            protocol_version: "1.0.0".into(),
+            work_id: "multibus-route".into(),
+            title: "MultiBus Route".into(),
+            ticks_per_quarter: 960,
+            entry_node: "z_intro".into(),
+            extensions_used: Vec::new(),
+            extensions_required: Vec::new(),
+            pact: Default::default(),
+            provenance: Default::default(),
+            nodes: vec![
+                make_node(
+                    "a_outro",
+                    BusLayout::StereoMaster,
+                    vec![asset("a", "audio/a.flac", None, &a_mix)],
+                ),
+                make_node(
+                    "z_intro",
+                    BusLayout::RoleBuses,
+                    vec![
+                        asset("zd", "audio/zd.flac", Some(RoleId::Drums), &z_drums),
+                        asset("zs", "audio/zs.flac", Some(RoleId::Harmony), &z_synth),
+                    ],
+                ),
+                make_node(
+                    "m_bridge",
+                    BusLayout::StereoMaster,
+                    vec![asset("m", "audio/m.flac", None, &m_mix)],
+                ),
+            ],
+            edges: vec![
+                FormEdge {
+                    id: "e1".into(),
+                    from: "z_intro".into(),
+                    to: "m_bridge".into(),
+                    quantization: EdgeQuantization::Bar,
+                    overlap_ticks: 240,
+                    realizations: vec![RealizationSpec::ParametricJoin {
+                        curve: JoinCurve::EqualPower,
+                        overlap_ticks: 240,
+                    }],
+                    extensions: BTreeMap::new(),
+                },
+                FormEdge {
+                    id: "e2".into(),
+                    from: "m_bridge".into(),
+                    to: "a_outro".into(),
+                    quantization: EdgeQuantization::Bar,
+                    overlap_ticks: 240,
+                    realizations: vec![RealizationSpec::ParametricJoin {
+                        curve: JoinCurve::EqualPower,
+                        overlap_ticks: 240,
+                    }],
+                    extensions: BTreeMap::new(),
+                },
+            ],
+            extensions: BTreeMap::new(),
+        };
+
+        let mut members = BTreeMap::new();
+        members.insert("audio/zd.flac".into(), z_drums);
+        members.insert("audio/zs.flac".into(), z_synth);
+        members.insert("audio/m.flac".into(), m_mix);
+        members.insert("audio/a.flac".into(), a_mix);
+
+        let bytes = write_sasplay_archive(&work, &members).expect("archive");
+        let song = open(&bytes).expect("open multibus v1.0 archive");
+
+        let ordered_ids: Vec<&str> = song
+            .order
+            .iter()
+            .map(|&i| song.scenes[i].id.as_str())
+            .collect();
+        assert_eq!(ordered_ids, vec!["z_intro", "m_bridge", "a_outro"]);
+
+        let z_idx = song.order[0];
+        // Both role buses (`3000 + 4500 = 7500`) must be summed in z_intro's decoded clip!
+        assert_eq!(song.scenes[z_idx].clip.samples()[0], 7_500);
     }
 }

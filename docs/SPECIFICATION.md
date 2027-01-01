@@ -34,6 +34,7 @@ Runepact 1.0 is an open, vendor-neutral musical protocol and container specifica
    - `verify_reader(work, supported_extensions)` validates playback safety and forward compatibility.
    - `verify_writer(work)` enforces strict authoring hygiene: exact protocol version `"1.0.0"`, every `extensionsRequired` entry also listed in `extensionsUsed`, and at least one universal baseline fallback (`baked-audio` or `parametric-join`) on every ladder unless `extensionsRequired` is non-empty.
 5. **Two-Implementation Conformance Vectors:** Language-agnostic vectors under `conformance/v1_open_protocol/` (`golden/`, `forward-compat/`, `ladder-fallback/`, `hostile/`) are verified independently by the Rust `runepact-core` suite and the zero-dependency Python `python/runepact_v1_open.py` validator.
+6. **Baseline Multi-Bus Mixing & Default Traversal Order:** When a selected `baked-audio` realization contains multiple role-bus assets (`busLayout: "role-buses"`), baseline stereo consumers MUST sum all active role-bus assets in phase (clamping to sample bounds) rather than playing only the first asset. When `defaultRoute` is omitted, baseline hands-off playback MUST start at `entryNode`, follow outgoing non-self edges (`to != "SILENCE"`), and append any remaining unvisited nodes in `nodes` declaration order.
 
 ---
 
