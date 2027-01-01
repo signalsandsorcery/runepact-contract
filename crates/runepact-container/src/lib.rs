@@ -106,6 +106,8 @@ impl fmt::Display for ContainerError {
     }
 }
 
+impl core::error::Error for ContainerError {}
+
 /// Computes lowercase 64-character hex SHA-256 digest of `bytes`.
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {

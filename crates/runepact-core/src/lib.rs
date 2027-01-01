@@ -1002,6 +1002,8 @@ impl fmt::Display for CoreError {
     }
 }
 
+impl core::error::Error for CoreError {}
+
 /// Parses a JSON slice into a [`RunepactWork`] while preserving unknown optional fields.
 pub fn parse_work_json(bytes: &[u8]) -> Result<RunepactWork, String> {
     serde_json::from_slice(bytes).map_err(|e| e.to_string())
