@@ -1,58 +1,55 @@
-//! Decodes a 4-layer Runepact 1.x (`protocolVersion: "1.x"`) Stored-ZIP `.sasplay` container into [`Song`].
+//! Reads a 4-layer Runepact 1.x (`protocolVersion: "1.x"`) Stored-ZIP `.sasplay` container. [`plan`] says what the song
+//! is made of from its manifest alone; [`open_v1_open`] decodes all of it into a [`Song`], and the streaming reader takes
+//! the same plan and decodes what it is asked for.
 
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
-use std::sync::Arc;
 
 use runepact_container::{ContainerError, ContainerErrorCode, open_sasplay_archive};
 use runepact_core::{
-    AudioCodec as CoreAudioCodec, CoreErrorCode, JoinCurve, RealizationSpec, SILENCE_NODE_ID,
-    ticks_to_frames,
+    AudioCodec as CoreAudioCodec, BakedAudioAsset, CoreError, CoreErrorCode, JoinCurve,
+    RealizationSpec, RunepactWork, SILENCE_NODE_ID, parse_work_json, ticks_to_frames,
+    verify_reader,
 };
 use scriptorium_flac::decode_stereo_16;
 
 use crate::song::{
     CHANNELS, Clip, Edge, Join, ParsedSceneMeta, RATE, SEAM_FRAMES, Scene, Song, Stay, seam,
 };
+use crate::vfs::ReadAt;
 use crate::{Code, Limits, Refusal};
 
 const FINAL_SILENCE_FRAMES: usize = 12_000;
 
-/// Checks whether the Stored-ZIP archive begins with or contains a `manifest.json` declaring `"protocolVersion"`.
-pub(crate) fn looks_like_v1_open(bytes: &[u8]) -> bool {
-    let Some(manifest) = crate::archive::peek_at(&bytes) else {
-        return first_local_manifest_has_protocol_version(bytes);
-    };
-    manifest.get("protocolVersion").is_some()
+/// Whether the archive's `manifest.json` declares `"protocolVersion"`, wherever the directory says it is, or else if it is
+/// the first member.
+pub(crate) fn looks_like_v1_open(source: &impl ReadAt) -> bool {
+    let manifest = crate::archive::peek_at(source).or_else(|| first_local_manifest(source));
+    manifest.is_some_and(|manifest| manifest.get("protocolVersion").is_some())
 }
 
-fn first_local_manifest_has_protocol_version(bytes: &[u8]) -> bool {
-    if bytes.len() < 30 || &bytes[..4] != b"PK\x03\x04" {
-        return false;
-    }
-    let method = u16::from_le_bytes([bytes[8], bytes[9]]);
-    let size = u32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]) as usize;
-    let name_len = u16::from_le_bytes([bytes[26], bytes[27]]) as usize;
-    let extra_len = u16::from_le_bytes([bytes[28], bytes[29]]) as usize;
-    if method != 0 || bytes.get(30..30 + name_len) != Some(b"manifest.json") {
-        return false;
-    }
-    let start = 30 + name_len + extra_len;
-    let Some(body) = bytes.get(start..start.saturating_add(size)) else {
-        return false;
+fn first_local_manifest(source: &impl ReadAt) -> Option<serde_json::Value> {
+    let read = |at: u64, len: usize| {
+        let fits = at.checked_add(len as u64)? <= source.len();
+        let mut bytes = vec![0; if fits { len } else { return None }];
+        source.read_exact_at(at, &mut bytes).ok()?;
+        Some(bytes)
     };
-    serde_json::from_slice::<serde_json::Value>(body)
-        .ok()
-        .is_some_and(|v| v.get("protocolVersion").is_some())
+    let head = read(0, 30)?;
+    let u16_at = |at: usize| usize::from(u16::from_le_bytes([head[at], head[at + 1]]));
+    let size = u32::from_le_bytes([head[18], head[19], head[20], head[21]]) as usize;
+    let (name, extra) = (u16_at(26), u16_at(28));
+    if head[..4] != *b"PK\x03\x04" || u16_at(8) != 0 || read(30, name)? != b"manifest.json" {
+        return None;
+    }
+    serde_json::from_slice(&read((30 + name + extra) as u64, size)?).ok()
 }
 
 fn map_container_error(err: ContainerError) -> Refusal {
     let code = match err.code {
-        ContainerErrorCode::CoreValidationFailed => match err.core_error.as_ref().map(|c| c.code) {
-            Some(CoreErrorCode::UnsupportedProtocolVersion) => Code::UnsupportedFormatVersion,
-            Some(CoreErrorCode::UnsupportedRequiredExtension) => Code::UnknownRequiredFeature,
-            _ => Code::ArchiveMalformed,
-        },
+        ContainerErrorCode::CoreValidationFailed => {
+            (err.core_error.as_ref()).map_or(Code::ArchiveMalformed, core_code)
+        }
         ContainerErrorCode::AssetHashMismatch => Code::MemberHashMismatch,
         ContainerErrorCode::MalformedContainer
         | ContainerErrorCode::InvalidMemberPath
@@ -66,111 +63,172 @@ fn map_container_error(err: ContainerError) -> Refusal {
     }
 }
 
+fn core_code(error: &CoreError) -> Code {
+    match error.code {
+        CoreErrorCode::UnsupportedProtocolVersion => Code::UnsupportedFormatVersion,
+        CoreErrorCode::UnsupportedRequiredExtension => Code::UnknownRequiredFeature,
+        _ => Code::ArchiveMalformed,
+    }
+}
+
+/// The manifest, checked as [`open_sasplay_archive`] checks it.
+pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<RunepactWork, Refusal> {
+    let work = parse_work_json(bytes).map_err(|message| Refusal {
+        code: Some(Code::ArchiveMalformed),
+        message,
+    })?;
+    verify_reader(&work, &[]).map_err(|error| Refusal {
+        code: Some(core_code(&error)),
+        message: error.to_string(),
+    })?;
+    Ok(work)
+}
+
+pub(crate) fn check_member_size(uri: &str, bytes: u64, limits: &Limits) -> Result<(), Refusal> {
+    if bytes > limits.member_bytes {
+        return Err(Refusal {
+            code: Some(Code::SongOverPlayerLimit),
+            message: format!(
+                "memberBytes: {uri} is {bytes} bytes; limit is {}",
+                limits.member_bytes
+            ),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn check_stream_info(
+    uri: &str,
+    total_samples: u64,
+    sample_rate: u32,
+    expected_frames: u64,
+) -> Result<(), Refusal> {
+    if sample_rate != RATE || total_samples != expected_frames {
+        return Err(Refusal {
+            code: Some(Code::FlacMemberInvalid),
+            message: format!(
+                "{uri}: {total_samples} frames @ {sample_rate} Hz (expected {expected_frames} frames @ {RATE} Hz)"
+            ),
+        });
+    }
+    Ok(())
+}
+
 fn decode_flac_member(
     uri: &str,
     raw: &[u8],
     expected_frames: u64,
     limits: &Limits,
-    decoded_so_far: &mut u64,
 ) -> Result<Clip, Refusal> {
-    if raw.len() as u64 > limits.member_bytes {
-        return Err(Refusal {
-            code: Some(Code::SongOverPlayerLimit),
-            message: format!(
-                "memberBytes: {uri} is {} bytes; limit is {}",
-                raw.len(),
-                limits.member_bytes
-            ),
-        });
-    }
-    let next_total = decoded_so_far.saturating_add(expected_frames);
-    if next_total > limits.decoded_frames {
-        return Err(Refusal {
-            code: Some(Code::SongOverPlayerLimit),
-            message: format!(
-                "decodedFrames: decoding {uri} reaches {next_total} frames; limit is {}",
-                limits.decoded_frames
-            ),
-        });
-    }
+    check_member_size(uri, raw.len() as u64, limits)?;
     let decoded = decode_stereo_16(raw, expected_frames.max(1)).map_err(|e| Refusal {
         code: Some(Code::FlacDecodeMismatch),
         message: format!("{uri}: {e}"),
     })?;
-    if decoded.info.sample_rate != RATE || decoded.info.total_samples != expected_frames {
-        return Err(Refusal {
-            code: Some(Code::FlacMemberInvalid),
-            message: format!(
-                "{uri}: {} frames @ {} Hz (expected {expected_frames} frames @ {RATE} Hz)",
-                decoded.info.total_samples, decoded.info.sample_rate
-            ),
-        });
-    }
+    check_stream_info(
+        uri,
+        decoded.info.total_samples,
+        decoded.info.sample_rate,
+        expected_frames,
+    )?;
     decoded.verify().map_err(|e| Refusal {
         code: Some(Code::FlacDecodeMismatch),
         message: format!("{uri}: {e}"),
     })?;
-    *decoded_so_far = next_total;
     Ok(Clip::new(decoded.samples.into()))
 }
 
-fn synthesize_parametric_join(
-    from_clip: Option<&Clip>,
-    to_clip: Option<&Clip>,
+/// What a song is made of. Every length is known from the manifest, so nothing is decoded for it.
+pub(crate) struct Plan {
+    pub id: String,
+    /// Sorted by id.
+    pub scenes: Vec<PlannedScene>,
+    pub order: Vec<usize>,
+    pub stay: Option<Stay>,
+    pub final_silence_frames: usize,
+    pub joins: BTreeMap<(Edge, Edge), PlannedJoin>,
+}
+
+pub(crate) struct PlannedScene {
+    pub id: String,
+    pub name: String,
+    pub bpm: Option<f64>,
+    pub meta: ParsedSceneMeta,
+    /// The scene is the sum of these.
+    pub assets: Vec<BakedAudioAsset>,
+    pub frames: usize,
+}
+
+pub(crate) struct PlannedJoin {
+    pub sound: JoinSound,
+    pub leave_at: usize,
+    pub enter_at: usize,
+}
+
+pub(crate) enum JoinSound {
+    Baked(BakedAudioAsset),
+    /// This many frames of the end of one scene over the start of the other. None of them for a cut.
+    Fade(usize, JoinCurve),
+}
+
+fn parametric_join(
+    from_frames: Option<usize>,
+    to_frames: Option<usize>,
     frames: usize,
     curve: JoinCurve,
-) -> Join {
-    let from_frames = from_clip.map_or(0, Clip::frames);
-    let to_frames = to_clip.map_or(0, Clip::frames);
-    let max_overlap = match (from_clip, to_clip) {
-        (Some(_), Some(_)) => frames.min(from_frames / 2).min(to_frames / 2),
-        (Some(_), None) => frames.min(from_frames / 2),
-        (None, Some(_)) => frames.min(to_frames / 2),
-        (None, None) => 0,
+) -> PlannedJoin {
+    let sides = [from_frames, to_frames].into_iter().flatten();
+    let most = sides.map(|side| side / 2).min().unwrap_or(0);
+    let overlap = match curve {
+        JoinCurve::HardCut => 0,
+        _ => frames.min(most),
     };
-    if curve == JoinCurve::HardCut || max_overlap == 0 {
-        return Join {
-            clip: Clip::new(Arc::from([])),
-            leave_at: from_frames,
-            enter_at: 0,
-            stems: Vec::new(),
-        };
-    }
-    let tail_off = from_frames.saturating_sub(max_overlap);
-    let denom = (max_overlap.saturating_sub(1)).max(1) as f64;
-    let mut pcm = Vec::with_capacity(max_overlap * CHANNELS);
-    for i in 0..max_overlap {
-        let t = (i as f64) / denom;
-        let (g_out, g_in) = match curve {
-            JoinCurve::EqualPower if from_clip.is_some() && to_clip.is_some() => {
-                ((t * FRAC_PI_2).cos(), (t * FRAC_PI_2).sin())
-            }
-            _ => (1.0 - t, t),
-        };
-        for c in 0..CHANNELS {
-            let a = from_clip.map_or(0.0, |cl| {
-                f64::from(cl.samples()[(tail_off + i) * CHANNELS + c])
-            });
-            let b = to_clip.map_or(0.0, |cl| f64::from(cl.samples()[i * CHANNELS + c]));
-            let mixed = (a * g_out + b * g_in).round().clamp(-32_768.0, 32_767.0) as i16;
-            pcm.push(mixed);
-        }
-    }
-    Join {
-        clip: Clip::new(pcm.into()),
-        leave_at: if from_clip.is_some() {
-            from_frames - max_overlap
-        } else {
-            0
-        },
-        enter_at: if to_clip.is_some() { max_overlap } else { 0 },
-        stems: Vec::new(),
+    PlannedJoin {
+        sound: JoinSound::Fade(overlap, curve),
+        leave_at: from_frames.unwrap_or(0) - overlap.min(from_frames.unwrap_or(0)),
+        enter_at: to_frames.map_or(0, |_| overlap),
     }
 }
 
-pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusal> {
-    let opened = open_sasplay_archive(bytes, &[]).map_err(map_container_error)?;
-    let work = &opened.work;
+/// Frame `at` of a fade of `frames`, from the samples of its two sides there.
+pub(crate) fn fade(
+    from: Option<[i16; CHANNELS]>,
+    to: Option<[i16; CHANNELS]>,
+    at: usize,
+    frames: usize,
+    curve: JoinCurve,
+) -> [i16; CHANNELS] {
+    let t = at as f64 / (frames.saturating_sub(1)).max(1) as f64;
+    let (out, into) = match curve {
+        JoinCurve::EqualPower if from.is_some() && to.is_some() => {
+            ((t * FRAC_PI_2).cos(), (t * FRAC_PI_2).sin())
+        }
+        _ => (1.0 - t, t),
+    };
+    let (from, to) = (from.unwrap_or_default(), to.unwrap_or_default());
+    std::array::from_fn(|c| {
+        let mixed = f64::from(from[c]) * out + f64::from(to[c]) * into;
+        mixed.round().clamp(-32_768.0, 32_767.0) as i16
+    })
+}
+
+/// Counts the audio that a member adds to what the player has to hold.
+fn count_frames(asset: &BakedAudioAsset, limits: &Limits, so_far: &mut u64) -> Result<(), Refusal> {
+    *so_far = so_far.saturating_add(asset.frame_count);
+    if *so_far > limits.decoded_frames {
+        return Err(Refusal {
+            code: Some(Code::SongOverPlayerLimit),
+            message: format!(
+                "decodedFrames: decoding {} reaches {so_far} frames; limit is {}",
+                asset.uri, limits.decoded_frames
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// What the song of a checked manifest is made of, within a player's limits.
+pub(crate) fn plan(work: &RunepactWork, limits: &Limits) -> Result<Plan, Refusal> {
     if work.nodes.len() as u64 > limits.scenes {
         return Err(Refusal {
             code: Some(Code::SongOverPlayerLimit),
@@ -196,7 +254,7 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
         if let Some(span) = node.safe_loop_span {
             node_safe_loop.insert(node.id.clone(), span);
         }
-        let flac_assets: Vec<_> = node
+        let assets: Vec<BakedAudioAsset> = node
             .realizations
             .iter()
             .find_map(|r| match r {
@@ -208,6 +266,7 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
                     let matching: Vec<_> = assets
                         .iter()
                         .filter(|a| a.codec == CoreAudioCodec::Flac)
+                        .cloned()
                         .collect();
                     (!matching.is_empty()).then_some(matching)
                 }
@@ -221,44 +280,13 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
                 ),
             })?;
 
-        let mut bus_clips = Vec::with_capacity(flac_assets.len());
-        let mut max_trim_start = 0usize;
-        for asset in &flac_assets {
-            let raw = opened.member(&asset.uri).ok_or_else(|| Refusal {
-                code: Some(Code::ArchiveMalformed),
-                message: format!("missing referenced member '{}'", asset.uri),
-            })?;
-            bus_clips.push(decode_flac_member(
-                &asset.uri,
-                raw,
-                asset.frame_count,
-                limits,
-                &mut decoded_frames,
-            )?);
+        let (mut frames, mut max_trim_start) = (0, 0);
+        for asset in &assets {
+            count_frames(asset, limits, &mut decoded_frames)?;
+            frames = frames.max(asset.frame_count as usize);
             max_trim_start =
                 max_trim_start.max(usize::try_from(asset.trim_start_frames).unwrap_or(0));
         }
-
-        let clip = if bus_clips.len() == 1 {
-            bus_clips.pop().expect("len == 1")
-        } else {
-            let max_samples = bus_clips
-                .iter()
-                .map(|c| c.samples().len())
-                .max()
-                .unwrap_or(0);
-            let mut mixed = vec![0i32; max_samples];
-            for c in &bus_clips {
-                for (dst, &s) in mixed.iter_mut().zip(c.samples().iter()) {
-                    *dst += i32::from(s);
-                }
-            }
-            let clamped: Vec<i16> = mixed
-                .into_iter()
-                .map(|v| v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16)
-                .collect();
-            Clip::new(clamped.into())
-        };
         let tags = node
             .extensions
             .get("tags")
@@ -290,11 +318,12 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
             RATE,
         ))
         .unwrap_or(0);
-        scenes.push(Scene {
+        scenes.push(PlannedScene {
             id: node.id.clone(),
             name: node.title.clone().unwrap_or_else(|| node.id.clone()),
             bpm: Some(f64::from(node.milli_bpm) / 1000.0),
-            clip,
+            assets,
+            frames,
             meta: ParsedSceneMeta {
                 tags,
                 energy: Some(f64::from(node.expression.energy)),
@@ -355,7 +384,7 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
         let sid = &scenes[first_scene_idx].id;
         let span = node_safe_loop.get(sid)?;
         let mbpm = *node_milli_bpm.get(sid)?;
-        let total = scenes[first_scene_idx].clip.frames();
+        let total = scenes[first_scene_idx].frames;
         let start = usize::try_from(ticks_to_frames(span.start_tick, tpq, mbpm, RATE))
             .ok()?
             .min(total);
@@ -368,7 +397,8 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
         })
     });
 
-    let mut joins: BTreeMap<(Edge, Edge), Join> = BTreeMap::new();
+    let length = |edge: Edge| edge.map(|scene| scenes[scene].frames);
+    let mut joins: BTreeMap<(Edge, Edge), PlannedJoin> = BTreeMap::new();
     for edge in &work.edges {
         let from_edge: Edge = if edge.from == SILENCE_NODE_ID {
             None
@@ -403,26 +433,12 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
             _ => None,
         });
         let join = if let Some(asset) = baked_asset {
-            let raw = opened.member(&asset.uri).ok_or_else(|| Refusal {
-                code: Some(Code::ArchiveMalformed),
-                message: format!("missing edge member '{}'", asset.uri),
-            })?;
-            let clip = decode_flac_member(
-                &asset.uri,
-                raw,
-                asset.frame_count,
-                limits,
-                &mut decoded_frames,
-            )?;
-            let from_frames = from_edge.map_or(0, |i| scenes[i].clip.frames());
-            let to_frames = to_edge.map_or(0, |i| scenes[i].clip.frames());
-            let trim_from = overlap_frames.min(from_frames);
-            let trim_to = overlap_frames.min(to_frames);
-            Join {
-                clip,
-                leave_at: from_frames.saturating_sub(trim_from),
-                enter_at: trim_to,
-                stems: Vec::new(),
+            count_frames(asset, limits, &mut decoded_frames)?;
+            let from_frames = length(from_edge).unwrap_or(0);
+            PlannedJoin {
+                sound: JoinSound::Baked(asset.clone()),
+                leave_at: from_frames - overlap_frames.min(from_frames),
+                enter_at: overlap_frames.min(length(to_edge).unwrap_or(0)),
             }
         } else {
             let (curve, ticks) = edge
@@ -438,12 +454,7 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
                 .unwrap_or((JoinCurve::EqualPower, edge.overlap_ticks));
             let p_frames =
                 usize::try_from(ticks_to_frames(ticks, tpq, ref_mbpm, RATE)).unwrap_or(SEAM_FRAMES);
-            synthesize_parametric_join(
-                from_edge.map(|i| &scenes[i].clip),
-                to_edge.map(|i| &scenes[i].clip),
-                p_frames,
-                curve,
-            )
+            parametric_join(length(from_edge), length(to_edge), p_frames, curve)
         };
         joins.insert((from_edge, to_edge), join);
     }
@@ -462,15 +473,93 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
             } else {
                 JoinCurve::EqualPower
             };
-            let j = synthesize_parametric_join(
-                f.map(|i| &scenes[i].clip),
-                t.map(|i| &scenes[i].clip),
-                SEAM_FRAMES,
-                curve,
+            joins.insert(
+                (f, t),
+                parametric_join(length(f), length(t), SEAM_FRAMES, curve),
             );
-            joins.insert((f, t), j);
         }
     }
+
+    Ok(Plan {
+        id: work.work_id.clone(),
+        scenes,
+        order,
+        stay,
+        final_silence_frames: FINAL_SILENCE_FRAMES,
+        joins,
+    })
+}
+
+/// The sum of clips that begin together, each sample kept within 16 bits.
+fn mixed(mut clips: Vec<Clip>) -> Clip {
+    if clips.len() == 1 {
+        return clips.remove(0);
+    }
+    let longest = clips.iter().map(|c| c.samples().len()).max().unwrap_or(0);
+    let mut sum = vec![0i32; longest];
+    for clip in &clips {
+        for (into, &sample) in sum.iter_mut().zip(clip.samples()) {
+            *into += i32::from(sample);
+        }
+    }
+    Clip::new(sum.into_iter().map(whole_sample).collect())
+}
+
+pub(crate) fn whole_sample(sum: i32) -> i16 {
+    sum.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+}
+
+pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusal> {
+    let opened = open_sasplay_archive(bytes, &[]).map_err(map_container_error)?;
+    let plan = plan(&opened.work, limits)?;
+    let decode = |asset: &BakedAudioAsset| {
+        let raw = opened.member(&asset.uri).ok_or_else(|| Refusal {
+            code: Some(Code::ArchiveMalformed),
+            message: format!("missing referenced member '{}'", asset.uri),
+        })?;
+        decode_flac_member(&asset.uri, raw, asset.frame_count, limits)
+    };
+    let mut scenes = Vec::with_capacity(plan.scenes.len());
+    for scene in plan.scenes {
+        let clips: Result<Vec<Clip>, Refusal> = scene.assets.iter().map(decode).collect();
+        scenes.push(Scene {
+            id: scene.id,
+            name: scene.name,
+            bpm: scene.bpm,
+            clip: mixed(clips?),
+            meta: scene.meta,
+        });
+    }
+    let mut joins = BTreeMap::new();
+    for ((from, to), join) in plan.joins {
+        let clip = match &join.sound {
+            JoinSound::Baked(asset) => decode(asset)?,
+            JoinSound::Fade(frames, curve) => {
+                let side = |edge: Edge, first: usize| {
+                    edge.map(|scene| &scenes[scene].clip.samples().as_chunks().0[first..])
+                };
+                let (out_of, into) = (side(from, join.leave_at), side(to, 0));
+                let faded = (0..*frames).flat_map(|at| {
+                    fade(
+                        out_of.map(|s| s[at]),
+                        into.map(|s| s[at]),
+                        at,
+                        *frames,
+                        *curve,
+                    )
+                });
+                Clip::new(faded.collect())
+            }
+        };
+        let made = Join {
+            clip,
+            leave_at: join.leave_at,
+            enter_at: join.enter_at,
+            stems: Vec::new(),
+        };
+        joins.insert((from, to), made);
+    }
+    let order = plan.order;
     if let [only] = order.as_slice() {
         joins
             .entry((Some(*only), Some(*only)))
@@ -479,11 +568,11 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
 
     Ok(Song {
         format_version: 4,
-        id: work.work_id.clone(),
+        id: plan.id,
         scenes,
         order,
-        stay,
-        final_silence_frames: FINAL_SILENCE_FRAMES,
+        stay: plan.stay,
+        final_silence_frames: plan.final_silence_frames,
         joins,
         multi_stem: false,
         qoa_stems: false,

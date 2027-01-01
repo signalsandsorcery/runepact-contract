@@ -486,6 +486,132 @@ pub(crate) fn read_index_at(
     }
 }
 
+/// A member of a 1.x archive. Where its bytes begin stands in its local header: see [`open_member_at`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OpenMember {
+    pub local: u64,
+    pub size: u64,
+    pub crc: u32,
+    /// Where the directory begins. No member reaches into it.
+    before: u64,
+}
+
+/// Finds a member's bytes. Its local header may hold fields that the directory does not tell of.
+pub(crate) fn open_member_at(source: &impl ReadAt, member: &OpenMember) -> Checked<StoredMember> {
+    let mut head = [0u8; LOCAL];
+    source
+        .read_exact_at(member.local, &mut head)
+        .map_err(|e| crate::Fault::Damage(e.to_string()))?;
+    let skip = u16_at(&head, 26)
+        .zip(u16_at(&head, 28))
+        .map(|(name, extra)| (LOCAL + name + extra) as u64);
+    let data_offset = skip
+        .filter(|_| head[..4] == *b"PK\x03\x04")
+        .and_then(|skip| member.local.checked_add(skip))
+        .filter(|from| (from.checked_add(member.size)).is_some_and(|to| to <= member.before));
+    let Some(data_offset) = data_offset else {
+        return damage("invalid local file header");
+    };
+    Ok(StoredMember {
+        data_offset,
+        size: member.size,
+        crc: member.crc,
+    })
+}
+
+/// Reads the directory and the manifest of a 1.x archive, by the rules of `runepact-container`: a comment, more fields
+/// and members that nothing names are allowed.
+pub(crate) fn read_open_index_at(
+    source: &impl ReadAt,
+) -> Checked<(Vec<u8>, BTreeMap<String, OpenMember>)> {
+    const COMMENT: u64 = u16::MAX as u64;
+    let size = source.len();
+    let read = |at: u64, len: u64| -> Checked<Vec<u8>> {
+        if at.checked_add(len).is_none_or(|end| end > size) {
+            return damage("truncated ZIP header");
+        }
+        let mut bytes = vec![0; len as usize];
+        source
+            .read_exact_at(at, &mut bytes)
+            .map_err(|e| crate::Fault::Damage(e.to_string()))?;
+        Ok(bytes)
+    };
+    // Most archives have no comment, and then one short read finds the end.
+    let mut found = None;
+    for reach in [END as u64, END as u64 + COMMENT] {
+        let from = size.saturating_sub(reach);
+        let tail = read(from, size - from)?;
+        found = (0..(tail.len() + 1).saturating_sub(END))
+            .rev()
+            .find_map(|at| {
+                let end = &tail[at..];
+                let whole = end[..4] == *b"PK\x05\x06"
+                    && u16_at(end, 20).map(|c| c + END) == Some(end.len());
+                let (count, length) = (u16_at(end, 10)?, u32_u64_at(end, 12)?);
+                whole.then_some((count, length, u32_u64_at(end, 16)?, from + at as u64))
+            });
+        if found.is_some() {
+            break;
+        }
+    }
+    let Some((count, length, start, end)) = found else {
+        return damage("missing ZIP EOCD");
+    };
+    if start + length > end {
+        return damage("central directory bounds invalid");
+    }
+    let directory = read(start, length)?;
+    let (mut members, mut at) = (BTreeMap::new(), 0);
+    for _ in 0..count {
+        let fields = directory.get(at..at + CENTRAL).and_then(|head| {
+            (head[..4] == *b"PK\x01\x02").then_some(())?;
+            let sizes = (u32_u64_at(head, 20)?, u32_u64_at(head, 24)?);
+            let lengths = (u16_at(head, 28)?, u16_at(head, 30)?, u16_at(head, 32)?);
+            let crc = u32_at(head, 16)? as u32;
+            Some((
+                u16_at(head, 10)?,
+                crc,
+                sizes,
+                lengths,
+                u32_u64_at(head, 42)?,
+            ))
+        });
+        let Some((method, crc, (stored, size), (name_len, extra, notes), local)) = fields else {
+            return damage("invalid central directory header");
+        };
+        if method != 0 || stored != size {
+            return damage("expected stored ZIP members");
+        }
+        let from = at + CENTRAL;
+        let name = (directory.get(from..from + name_len)).and_then(|n| std::str::from_utf8(n).ok());
+        let safe = |name: &&str| {
+            !name.contains('\\') && !name.split('/').any(|part| matches!(part, "" | "." | ".."))
+        };
+        let Some(name) = name.filter(safe) else {
+            return damage("unsafe or malformed archive member path");
+        };
+        let member = OpenMember {
+            local,
+            size,
+            crc,
+            before: start,
+        };
+        if members.insert(name.to_owned(), member).is_some() {
+            return damage(format!("duplicate archive member '{name}'"));
+        }
+        at = from + name_len + extra + notes;
+    }
+    let Some(manifest) = members.remove(MANIFEST) else {
+        return damage("archive lacks manifest.json");
+    };
+    let manifest = open_member_at(source, &manifest)?;
+    let bytes = read(manifest.data_offset, manifest.size)?;
+    if crc32(&bytes) != manifest.crc {
+        return damage("CRC-32 mismatch on archive member 'manifest.json'");
+    }
+    Ok((bytes, members))
+}
+
 /// The manifest, its stored member order (by offset), and the other members by name.
 pub(crate) fn read<'a>(
     bytes: &'a [u8],

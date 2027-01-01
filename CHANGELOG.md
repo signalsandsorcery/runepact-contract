@@ -6,6 +6,10 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 
 ### Added
 
+- `runepact-reader`: `open_streaming` and `open_streaming_lazy` read Runepact 1.x songs. Before, only `open` did. The lazy one
+  reads the directory and the manifest, and then each member a piece of 1 MiB at a time, checked against its `chunkSha256`
+  before anything of it is decoded. A scene that is the sum of several members, and a join that is a fade, are made when
+  they are asked for, sample for sample as `open` makes them. They are entries with an empty path.
 - `runepact-reader`: `open_streaming_lazy` reads a large song a chunk at a time, by the rules of the kit's `chunked_reader.py`,
   so that it can begin while it is still arriving. Before, opening read a frame of every chunk of the song, and the first
   sample of a scene needed the whole scene. Each chunk is checked before anything of it is decoded. One is held, at most

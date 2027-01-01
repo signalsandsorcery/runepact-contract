@@ -1,13 +1,16 @@
 //! Bounded-RAM random-access `.sasplay` streaming reader [`StreamingSong`] backed by [`ReadAt`] and an LRU block cache.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use runepact_container::PROGRESSIVE_CHUNK_BYTES;
+use runepact_core::{BakedAudioAsset, JoinCurve};
 use scriptorium_codec::qoa::{self, QOA_FRAME_LEN, QoaHeader};
-use scriptorium_flac::{FlacError, StreamInfo, decode_frame_at};
+use scriptorium_flac::{DecodedFrame, FlacError, StreamInfo, decode_frame_at, parse_stream_info};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::archive::{self, CRC32_INIT, LARGE, MULTI_STEM, PLAIN, StoredMember};
+use crate::archive::{self, CRC32_INIT, LARGE, MULTI_STEM, OpenMember, PLAIN, StoredMember};
 use crate::rules::{
     FLAC_BLOCK, JOIN_FRAMES, LARGE_ARCHIVE, LARGE_SCENE_FRAMES, MAX_PROVENANCE, MULTI_STEM_V1,
     PROVENANCE, ParsedStemSpec, QOA_BLOCK, QOA_STEMS_V1, ROUTE_FRAMES, SCENE_FRAMES, bindings,
@@ -20,7 +23,8 @@ use crate::song::{
     AudioCodec, CHANNELS, Edge, ParsedSceneMeta, RATE, SEAM_FRAMES, Stay, parse_scene_meta,
     stay_frames,
 };
-use crate::vfs::ReadAt;
+use crate::v1_open::{self, JoinSound};
+use crate::vfs::{ReadAt, ReadAtError};
 use crate::{Checked, Code, Fault, Limits, Refusal, coded, damage};
 
 /// Streaming SHA-256 / CRC-32 verification chunk size (64 KiB).
@@ -31,6 +35,8 @@ const INITIAL_FLAC_WINDOW: usize = 32 * 1024;
 const MAX_FLAC_WINDOW: usize = 512 * 1024;
 /// Block size in frames used when caching uncompressed v2 WAV members.
 const WAV_CACHE_BLOCK_FRAMES: u64 = 4096;
+/// Block size in frames of the sound that the reader makes itself. Most FLAC frames are as long.
+const MADE_BLOCK_FRAMES: u64 = 4096;
 
 /// Identifies an audio entry in a [`StreamingSong`] by its 0-based index, archive path, or manifest asset id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +66,9 @@ impl<'a> From<&'a String> for EntryRef<'a> {
 }
 
 /// Public metadata for one streamable audio member in a [`StreamingSong`].
+///
+/// A Runepact 1.x song also has sound that the reader makes from its members when it is asked for it: a scene that is the
+/// sum of several, and a join that is a fade. Such an entry has no name and no path, and stores 0 bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioEntryInfo {
     /// Zero-based index in [`StreamingSong::entries`].
@@ -176,7 +185,7 @@ impl StreamingScene {
 /// Metadata for a transition join between two [`Edge`]s in a [`StreamingSong`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct StreamingJoin {
-    /// Audio entry index in [`StreamingSong::entries`], or `None` for a synthesized self-loop seam.
+    /// Audio entry index in [`StreamingSong::entries`], or `None` for a synthesized self-loop seam or a cut.
     pub entry_index: Option<usize>,
     /// Length of the join audio in frames.
     pub frames: u64,
@@ -223,6 +232,14 @@ enum EntryCodecState {
     Qoa {
         header: QoaHeader,
     },
+    /// The sum of these entries.
+    Mix(Box<[usize]>),
+    /// The end of one entry over the start of another.
+    Fade {
+        from: Option<usize>,
+        to: Option<usize>,
+        curve: JoinCurve,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -233,6 +250,201 @@ struct EntryBackend {
     chunks: Vec<(String, u64, usize)>,
     integrity_verified: bool,
     codec_state: EntryCodecState,
+    /// Where to find a 1.x member, until it is first read.
+    member: Option<OpenMember>,
+}
+
+/// One checked piece of a member.
+#[derive(Debug)]
+struct Piece {
+    entry: usize,
+    index: usize,
+    bytes: Vec<u8>,
+}
+
+/// Reads the members of a 1.x song in pieces of 1 MiB and checks each against its own SHA-256 before anything of it is
+/// decoded. A piece ends in the middle of a FLAC frame, so an entry holds two while it is read across their border, and
+/// one otherwise.
+#[derive(Debug)]
+struct Pieces {
+    /// The one that was read last comes last.
+    held: Vec<Piece>,
+    /// How many entries may hold some at a time.
+    most: usize,
+    running: BTreeMap<usize, Running>,
+    /// Entries that are not what the manifest says as a whole, and why.
+    wrong: BTreeMap<usize, (Code, String)>,
+}
+
+impl Pieces {
+    fn read(
+        &mut self,
+        source: &impl ReadAt,
+        entry: usize,
+        backend: &Checks<'_>,
+        offset: u64,
+        out: &mut [u8],
+    ) -> Checked<()> {
+        let piece = PROGRESSIVE_CHUNK_BYTES as u64;
+        let end = offset + out.len() as u64;
+        if end > backend.stored.size {
+            return damage("a read past the end of a member");
+        }
+        if out.is_empty() {
+            return Ok(());
+        }
+        let (first, last) = ((offset / piece) as usize, ((end - 1) / piece) as usize);
+        for index in first..=last {
+            let begins = index as u64 * piece;
+            let bytes = self.load(source, entry, backend, index)?;
+            let (from, to) = (offset.max(begins), end.min(begins + piece));
+            out[(from - offset) as usize..(to - offset) as usize]
+                .copy_from_slice(&bytes[(from - begins) as usize..(to - begins) as usize]);
+        }
+        (self.held).retain(|held| held.entry != entry || (first..=last).contains(&held.index));
+        Ok(())
+    }
+
+    fn load(
+        &mut self,
+        source: &impl ReadAt,
+        entry: usize,
+        backend: &Checks<'_>,
+        index: usize,
+    ) -> Checked<&[u8]> {
+        if let Some((code, message)) = self.wrong.get(&entry) {
+            return coded(*code, message.clone());
+        }
+        let is = |held: &Piece| (held.entry, held.index) == (entry, index);
+        let piece = if let Some(at) = self.held.iter().position(is) {
+            self.held.remove(at)
+        } else {
+            self.make_room(entry);
+            let (hash, _, count) = &backend.chunks[index];
+            let mut bytes = vec![0; *count];
+            let at = backend.stored.data_offset + (index * PROGRESSIVE_CHUNK_BYTES) as u64;
+            source
+                .read_exact_at(at, &mut bytes)
+                .map_err(|e| Fault::Damage(e.to_string()))?;
+            if crate::rules::hex(&bytes) != *hash {
+                let message = format!("{} piece {index} does not match its sha256", backend.asset);
+                return coded(Code::MemberHashMismatch, message);
+            }
+            self.check_whole(entry, backend, index, &bytes)?;
+            Piece {
+                entry,
+                index,
+                bytes,
+            }
+        };
+        self.held.push(piece);
+        Ok(&self.held[self.held.len() - 1].bytes)
+    }
+
+    fn make_room(&mut self, entry: usize) {
+        let mut others: Vec<usize> = Vec::new();
+        for held in self.held.iter().rev() {
+            if held.entry != entry && !others.contains(&held.entry) {
+                others.push(held.entry);
+            }
+        }
+        others.truncate(self.most - 1);
+        (self.held).retain(|held| held.entry == entry || others.contains(&held.entry));
+    }
+
+    /// An entry that is read in order is also held against its own SHA-256 and CRC-32, before its last piece sounds.
+    fn check_whole(
+        &mut self,
+        entry: usize,
+        backend: &Checks<'_>,
+        index: usize,
+        bytes: &[u8],
+    ) -> Checked<()> {
+        let running = self.running.entry(entry).or_insert_with(Running::new);
+        if running.next != index {
+            return Ok(());
+        }
+        running.take(bytes);
+        if running.next < backend.chunks.len() {
+            return Ok(());
+        }
+        let (code, message) = if running.sha256() != *backend.sha256 {
+            let message = format!("{}: the member is not the one its pin names", backend.asset);
+            (Code::MemberHashMismatch, message)
+        } else if archive::crc32_finalize(running.crc) != backend.stored.crc {
+            let message = format!("CRC-32 mismatch on archive member '{}'", backend.asset);
+            (Code::ArchiveMalformed, message)
+        } else {
+            return Ok(());
+        };
+        self.wrong.insert(entry, (code, message.clone()));
+        coded(code, message)
+    }
+}
+
+/// What a member is held against.
+struct Checks<'a> {
+    asset: &'a str,
+    stored: &'a StoredMember,
+    chunks: &'a [(String, u64, usize)],
+    sha256: &'a str,
+}
+
+/// One member as a source of its own: checked piece by piece, or as it is if it was checked as a whole.
+struct MemberSource<'a, R> {
+    source: &'a R,
+    entry: usize,
+    checks: Checks<'a>,
+    pieces: Option<RefCell<&'a mut Pieces>>,
+    /// Why the last read failed. The FLAC reader does not tell.
+    fault: RefCell<Option<Fault>>,
+}
+
+impl<'a, R: ReadAt> MemberSource<'a, R> {
+    fn new(
+        source: &'a R,
+        entry: usize,
+        checks: Checks<'a>,
+        pieces: Option<&'a mut Pieces>,
+    ) -> Self {
+        let pieces = pieces.filter(|_| !checks.chunks.is_empty());
+        Self {
+            source,
+            entry,
+            checks,
+            pieces: pieces.map(RefCell::new),
+            fault: RefCell::new(None),
+        }
+    }
+
+    fn frame_at(&self, info: &StreamInfo, at: u64, scratch: &mut Vec<u8>) -> Checked<DecodedFrame> {
+        let whole = StoredMember {
+            data_offset: 0,
+            ..*self.checks.stored
+        };
+        read_one_flac_frame_at(self, &whole, info, at, scratch).map_err(|error| {
+            (self.fault.take()).unwrap_or_else(|| flac_fault(self.checks.asset, &error))
+        })
+    }
+}
+
+impl<R: ReadAt> ReadAt for MemberSource<'_, R> {
+    fn len(&self) -> u64 {
+        self.checks.stored.size
+    }
+
+    fn read_exact_at(&self, offset: u64, out: &mut [u8]) -> Result<(), ReadAtError> {
+        let Some(pieces) = &self.pieces else {
+            let at = self.checks.stored.data_offset + offset;
+            return self.source.read_exact_at(at, out);
+        };
+        let mut pieces = pieces.borrow_mut();
+        let read = pieces.read(self.source, self.entry, &self.checks, offset, out);
+        read.map_err(|fault| {
+            *self.fault.borrow_mut() = Some(fault);
+            ReadAtError::Custom("a piece of the song could not be read".into())
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -371,6 +583,7 @@ pub struct StreamingSong<R> {
     cache: BlockCache,
     scratch: Vec<u8>,
     by_chunk: Option<ByChunk>,
+    pieces: Option<Pieces>,
 }
 
 /// The state of an entry's whole-member checks while its chunks are read in order.
@@ -379,6 +592,27 @@ struct Running {
     next: usize,
     sha: Sha256,
     crc: u32,
+}
+
+impl Running {
+    fn new() -> Self {
+        Self {
+            next: 0,
+            sha: Sha256::new(),
+            crc: CRC32_INIT,
+        }
+    }
+
+    fn take(&mut self, bytes: &[u8]) {
+        self.next += 1;
+        self.sha.update(bytes);
+        self.crc = archive::crc32_update(self.crc, bytes);
+    }
+
+    fn sha256(&self) -> String {
+        let digest = self.sha.clone().finalize();
+        digest.iter().map(|b| format!("{b:02x}")).collect()
+    }
 }
 
 /// Reads a large song's sound a chunk at a time. One checked chunk is held, at most 1 MiB.
@@ -457,24 +691,15 @@ impl ByChunk {
             );
         }
         self.held = Some((entry, place.index));
-        let running = self.running.entry(entry).or_insert_with(|| Running {
-            next: 0,
-            sha: Sha256::new(),
-            crc: CRC32_INIT,
-        });
+        let running = self.running.entry(entry).or_insert_with(Running::new);
         if running.next != place.index {
             return Ok(());
         }
-        running.next += 1;
-        running.sha.update(&self.bytes);
-        running.crc = archive::crc32_update(running.crc, &self.bytes);
+        running.take(&self.bytes);
         if running.next < backend.chunks.len() {
             return Ok(());
         }
-        let sha: String = (running.sha.clone().finalize().iter())
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        if sha != backend.expected_sha256 {
+        if running.sha256() != backend.expected_sha256 {
             let message = format!("{asset}: the member is not the one its pin names");
             self.ended = Some((entry, Code::MemberHashMismatch, message));
         } else if archive::crc32_finalize(running.crc) != backend.stored.crc {
@@ -666,6 +891,10 @@ pub fn open_streaming_with<R: ReadAt>(
 /// that is still arriving can begin with its first chunk. What an entry's header or a chunk is refused for, it is refused
 /// for when it is reached. An entry read in order to its end is also held against its own SHA-256 and CRC-32 there. If that
 /// is wrong, its last chunk can still be read, and nothing after it: the error is `MEMBER_HASH_MISMATCH` from then on.
+///
+/// Of a Runepact 1.x song, opening reads the directory and the manifest only. A member that has `chunkSha256` is read a piece
+/// of 1 MiB at a time, and each is checked before anything of it is decoded. A member without is read and checked as a whole
+/// when it is first asked for. A song of one scene is read at once: how it meets itself depends on all of its sound.
 pub fn open_streaming_lazy<R: ReadAt>(
     source: R,
     cache_budget_bytes: usize,
@@ -715,6 +944,10 @@ fn open_streaming_impl<R: ReadAt>(
             ),
         });
     }
+    if v1_open::looks_like_v1_open(&source) {
+        return build_v1_streaming(source, cache_budget_bytes, limits, lazy_hashes)
+            .map_err(|fault| fault_to_refusal(fault, None));
+    }
     let mut version = archive::learn_version_at(&source);
     build_streaming(
         source,
@@ -724,6 +957,225 @@ fn open_streaming_impl<R: ReadAt>(
         &mut version,
     )
     .map_err(|fault| fault_to_refusal(fault, version))
+}
+
+fn refused(refusal: Refusal) -> Fault {
+    match refusal.code {
+        Some(code) => Fault::Coded(code, refusal.message),
+        None => Fault::Damage(refusal.message),
+    }
+}
+
+/// The entries of a 1.x song: those of its scenes and joins, and behind them the ones that only a mix is made of.
+#[derive(Default)]
+struct Entries {
+    listed: Vec<EntryBackend>,
+    parts: Vec<EntryBackend>,
+}
+
+fn made_entry(frames: usize, codec_state: EntryCodecState) -> EntryBackend {
+    EntryBackend {
+        info: AudioEntryInfo {
+            index: 0,
+            asset_id: String::new(),
+            path: String::new(),
+            codec: AudioCodec::Flac,
+            channels: CHANNELS as u8,
+            frames: frames as u64,
+            stored_bytes: 0,
+        },
+        stored: StoredMember {
+            data_offset: 0,
+            size: 0,
+            crc: 0,
+        },
+        expected_sha256: String::new(),
+        chunks: Vec::new(),
+        integrity_verified: true,
+        codec_state,
+        member: None,
+    }
+}
+
+fn member_entry(
+    asset: &BakedAudioAsset,
+    members: &BTreeMap<String, OpenMember>,
+    limits: &Limits,
+) -> Checked<EntryBackend> {
+    let Some(member) = members.get(&asset.uri) else {
+        return damage(format!("missing referenced member '{}'", asset.uri));
+    };
+    v1_open::check_member_size(&asset.uri, member.size, limits).map_err(refused)?;
+    let piece = PROGRESSIVE_CHUNK_BYTES as u64;
+    let (given, pieces) = (asset.chunk_sha256.len() as u64, member.size.div_ceil(piece));
+    if given != 0 && given != pieces {
+        return coded(
+            Code::MemberHashMismatch,
+            format!("{}: {given} chunkSha256 for {pieces} pieces", asset.uri),
+        );
+    }
+    let chunks = (asset.chunk_sha256.iter().zip(0u64..)).map(|(hash, index)| {
+        let bytes = (member.size - index * piece).min(piece);
+        (hash.to_ascii_lowercase(), 0, bytes as usize)
+    });
+    let mut entry = made_entry(asset.frame_count as usize, EntryCodecState::Unread);
+    entry.info.asset_id.clone_from(&asset.asset_id);
+    entry.info.path.clone_from(&asset.uri);
+    entry.info.stored_bytes = member.size;
+    entry.expected_sha256 = asset.sha256.to_ascii_lowercase();
+    entry.chunks = chunks.collect();
+    entry.integrity_verified = false;
+    entry.member = Some(member.clone());
+    Ok(entry)
+}
+
+fn build_v1_streaming<R: ReadAt>(
+    source: R,
+    cache_budget_bytes: usize,
+    limits: &Limits,
+    lazy: bool,
+) -> Checked<StreamingSong<R>> {
+    let (manifest, members) = archive::read_open_index_at(&source)?;
+    let work = v1_open::parse_manifest(&manifest).map_err(refused)?;
+    let plan = v1_open::plan(&work, limits).map_err(refused)?;
+
+    let mut entries = Entries::default();
+    let fades = |join: &v1_open::PlannedJoin| !matches!(join.sound, JoinSound::Fade(0, _));
+    let listed = plan.scenes.len() + plan.joins.values().filter(|join| fades(join)).count();
+    let mut most = 1;
+    for scene in &plan.scenes {
+        let entry = if let [only] = scene.assets.as_slice() {
+            member_entry(only, &members, limits)?
+        } else {
+            let from = listed + entries.parts.len();
+            for asset in &scene.assets {
+                entries.parts.push(member_entry(asset, &members, limits)?);
+            }
+            let parts = (from..listed + entries.parts.len()).collect();
+            made_entry(scene.frames, EntryCodecState::Mix(parts))
+        };
+        most = most.max(scene.assets.len());
+        entries.listed.push(entry);
+    }
+    let mut joins = BTreeMap::new();
+    for ((from, to), join) in &plan.joins {
+        let entry = match &join.sound {
+            JoinSound::Baked(asset) => Some(member_entry(asset, &members, limits)?),
+            JoinSound::Fade(0, _) => None,
+            JoinSound::Fade(frames, curve) => {
+                // A scene's entry has the scene's own number.
+                let fade = EntryCodecState::Fade {
+                    from: *from,
+                    to: *to,
+                    curve: *curve,
+                };
+                Some(made_entry(*frames, fade))
+            }
+        };
+        let made = StreamingJoin {
+            entry_index: entry.is_some().then_some(entries.listed.len()),
+            frames: entry.as_ref().map_or(0, |entry| entry.info.frames),
+            leave_at: join.leave_at,
+            enter_at: join.enter_at,
+            stems: Vec::new(),
+            seam_samples: None,
+        };
+        entries.listed.extend(entry);
+        joins.insert((*from, *to), made);
+    }
+    let mut backends = entries.listed;
+    backends.extend(entries.parts);
+    let (mut by_path, mut by_asset) = (BTreeMap::new(), BTreeMap::new());
+    for (index, backend) in backends.iter_mut().enumerate() {
+        backend.info.index = index;
+        if backend.member.is_some() {
+            by_path.entry(backend.info.path.clone()).or_insert(index);
+            let asset = backend.info.asset_id.clone();
+            by_asset.entry(asset).or_insert(index);
+        }
+    }
+    let scenes = (plan.scenes.into_iter().enumerate())
+        .map(|(index, scene)| StreamingScene {
+            id: scene.id,
+            name: scene.name,
+            bpm: scene.bpm,
+            asset_id: backends[index].info.asset_id.clone(),
+            entry_index: index,
+            path: backends[index].info.path.clone(),
+            frames: scene.frames as u64,
+            meta: scene.meta,
+            stems: Vec::new(),
+        })
+        .collect();
+    let mut built = StreamingSong {
+        source,
+        format_version: 4,
+        id: plan.id,
+        scenes,
+        order: plan.order,
+        stay: plan.stay,
+        final_silence_frames: plan.final_silence_frames,
+        joins,
+        multi_stem: false,
+        qoa_stems: false,
+        entries: backends[..listed].iter().map(|b| b.info.clone()).collect(),
+        backends,
+        by_path,
+        by_asset,
+        cache: BlockCache::new(cache_budget_bytes),
+        scratch: vec![0; INITIAL_FLAC_WINDOW],
+        by_chunk: None,
+        pieces: lazy.then(|| Pieces {
+            held: Vec::new(),
+            // All of a mix, and the scene on the other side of a fade.
+            most: most + 1,
+            running: BTreeMap::new(),
+            wrong: BTreeMap::new(),
+        }),
+    };
+    if !lazy {
+        for index in 0..built.backends.len() {
+            if built.backends[index].member.is_some() {
+                built.find_member(index)?;
+            }
+        }
+        let named = |name: &String| built.by_path.contains_key(name);
+        let others: Vec<_> = members.iter().filter(|(name, _)| !named(name)).collect();
+        for (name, member) in others {
+            check_crc_at(&built.source, name, member, &mut built.scratch)?;
+        }
+    }
+    if let [only] = *built.order
+        && !built.joins.contains_key(&(Some(only), Some(only)))
+    {
+        let seam = built.compute_self_seam(only)?;
+        built.joins.insert((Some(only), Some(only)), seam);
+        built.cache.clear();
+    }
+    Ok(built)
+}
+
+/// Checks a member that nothing in the song names, as the reader of a whole song does.
+fn check_crc_at(
+    source: &impl ReadAt,
+    name: &str,
+    member: &OpenMember,
+    scratch: &mut [u8],
+) -> Checked<()> {
+    let stored = archive::open_member_at(source, member)?;
+    let (mut at, mut crc) = (0, CRC32_INIT);
+    while at < stored.size {
+        let step = (stored.size - at).min(scratch.len() as u64) as usize;
+        source
+            .read_exact_at(stored.data_offset + at, &mut scratch[..step])
+            .map_err(|e| Fault::Damage(e.to_string()))?;
+        crc = archive::crc32_update(crc, &scratch[..step]);
+        at += step as u64;
+    }
+    if archive::crc32_finalize(crc) != stored.crc {
+        return damage(format!("CRC-32 mismatch on archive member '{name}'"));
+    }
+    Ok(())
 }
 
 fn build_streaming<R: ReadAt>(
@@ -876,6 +1328,7 @@ fn build_streaming<R: ReadAt>(
             expected_sha256: expected_sha256.to_owned(),
             chunks,
             integrity_verified: false,
+            member: None,
             codec_state: EntryCodecState::Wav,
         };
 
@@ -1080,6 +1533,7 @@ fn build_streaming<R: ReadAt>(
         cache: BlockCache::new(cache_budget_bytes),
         scratch,
         by_chunk: by_chunk.then(ByChunk::default),
+        pieces: None,
     };
 
     if first == last && !built.joins.contains_key(&(Some(last), Some(first))) {
@@ -1437,6 +1891,11 @@ fn inspect_entry_header_and_anchors(
     }
 }
 
+fn to_f32(samples: impl Iterator<Item = [i16; CHANNELS]>) -> Box<[f32]> {
+    let samples = samples.flatten();
+    samples.map(|s| f32::from(s) * (1.0 / 32_768.0)).collect()
+}
+
 fn insert_flac_anchor(anchors: &mut Vec<FlacAnchor>, anchor: FlacAnchor) {
     match anchors.binary_search_by_key(&anchor.sample_offset, |a| a.sample_offset) {
         Ok(_) => {}
@@ -1476,7 +1935,7 @@ fn read_one_flac_frame_at(
 }
 
 impl<R: ReadAt> StreamingSong<R> {
-    /// Format version (`2` or `3`).
+    /// Format version (`2` or `3`, or `4` for a Runepact 1.x song).
     pub fn format_version(&self) -> u8 {
         self.format_version
     }
@@ -1549,6 +2008,13 @@ impl<R: ReadAt> StreamingSong<R> {
     /// Current bytes held in the LRU decoded-block cache (`<= cache_budget_bytes()`).
     pub fn cache_bytes(&self) -> usize {
         self.cache.used_bytes
+    }
+
+    /// Bytes of checked pieces held besides the cache, while a Runepact 1.x song is read a piece at a time: one of up to
+    /// 1 MiB for each member that sounds and for one more, and a second one for a member that is read across their border.
+    pub fn piece_bytes(&self) -> usize {
+        let held = self.pieces.iter().flat_map(|pieces| &pieces.held);
+        held.map(|piece| piece.bytes.len()).sum()
     }
 
     /// Current number of decoded audio blocks resident in the LRU cache.
@@ -1632,10 +2098,10 @@ impl<R: ReadAt> StreamingSong<R> {
 
     fn resolve_entry_index(&self, selector: EntryRef<'_>) -> Checked<usize> {
         match selector {
-            EntryRef::Index(idx) if idx < self.backends.len() => Ok(idx),
+            EntryRef::Index(idx) if idx < self.entries.len() => Ok(idx),
             EntryRef::Index(idx) => damage(format!(
                 "audio entry index {idx} out of range (0..{})",
-                self.backends.len()
+                self.entries.len()
             )),
             EntryRef::Name(name) => self
                 .by_path
@@ -1653,8 +2119,19 @@ impl<R: ReadAt> StreamingSong<R> {
         out_interleaved: &mut [f32],
     ) -> Checked<usize> {
         let entry_idx = self.resolve_entry_index(selector)?;
+        self.read_entry_frames(entry_idx, start_frame, out_interleaved)
+    }
+
+    fn read_entry_frames(
+        &mut self,
+        entry_idx: usize,
+        start_frame: u64,
+        out_interleaved: &mut [f32],
+    ) -> Checked<usize> {
         if let Some(by_chunk) = &self.by_chunk {
             by_chunk.goes_on(entry_idx, start_frame, &self.backends)?;
+        } else if self.backends[entry_idx].member.is_some() {
+            self.find_member(entry_idx)?;
         } else if !self.backends[entry_idx].integrity_verified {
             verify_backend_hashes(
                 &self.source,
@@ -1717,13 +2194,25 @@ impl<R: ReadAt> StreamingSong<R> {
         entry_idx: usize,
         target_frame: u64,
     ) -> Checked<(u64, u32, Box<[f32]>)> {
+        match &self.backends[entry_idx].codec_state {
+            EntryCodecState::Mix(parts) => {
+                let parts = parts.clone();
+                return self.mix_block(entry_idx, &parts, target_frame);
+            }
+            &EntryCodecState::Fade { from, to, curve } => {
+                return self.fade_block(entry_idx, (from, to), curve, target_frame);
+            }
+            _ => {}
+        }
         let backend = &mut self.backends[entry_idx];
         let asset = backend.info.asset_id.clone();
         let total_frames = backend.info.frames;
         let channels = usize::from(backend.info.channels);
 
         match &mut backend.codec_state {
-            EntryCodecState::Unread => damage(format!("{asset}: its header was not read")),
+            EntryCodecState::Unread | EntryCodecState::Mix(_) | EntryCodecState::Fade { .. } => {
+                damage(format!("{asset}: its header was not read"))
+            }
             EntryCodecState::Wav => {
                 let block_start = (target_frame / WAV_CACHE_BLOCK_FRAMES) * WAV_CACHE_BLOCK_FRAMES;
                 let block_frames =
@@ -1810,17 +2299,18 @@ impl<R: ReadAt> StreamingSong<R> {
                 let mut sample_pos = start_anchor.sample_offset;
                 let mut expected_num = start_anchor.frame_number;
                 let audio_payload_bytes = backend.stored.size.saturating_sub(*audio_offset);
+                let checks = Checks {
+                    asset: &backend.info.asset_id,
+                    stored: &backend.stored,
+                    chunks: &backend.chunks,
+                    sha256: &backend.expected_sha256,
+                };
+                let member =
+                    MemberSource::new(&self.source, entry_idx, checks, self.pieces.as_mut());
 
                 loop {
                     let member_byte = *audio_offset + rel_pos;
-                    let df = read_one_flac_frame_at(
-                        &self.source,
-                        &backend.stored,
-                        info,
-                        member_byte,
-                        &mut self.scratch,
-                    )
-                    .map_err(|e| flac_fault(&asset, &e))?;
+                    let df = member.frame_at(info, member_byte, &mut self.scratch)?;
 
                     if df.by_sample {
                         if df.number != sample_pos {
@@ -1895,6 +2385,143 @@ impl<R: ReadAt> StreamingSong<R> {
                 }
             }
         }
+    }
+
+    /// Finds a 1.x member, checks it as a whole if it has no pieces to check, and reads its header. Nothing is kept of a read
+    /// that fails, so it can be tried again.
+    fn find_member(&mut self, entry_idx: usize) -> Checked<()> {
+        let backend = &mut self.backends[entry_idx];
+        let Some(member) = &backend.member else {
+            return Ok(());
+        };
+        backend.stored = archive::open_member_at(&self.source, member)?;
+        if self.pieces.is_none() || backend.chunks.is_empty() {
+            verify_backend_hashes(&self.source, backend, &mut self.scratch).map_err(|fault| {
+                match fault {
+                    Fault::Coded(Code::ChunkHashMismatch, message) => {
+                        Fault::Coded(Code::MemberHashMismatch, message)
+                    }
+                    fault => fault,
+                }
+            })?;
+        }
+        let checks = Checks {
+            asset: &backend.info.asset_id,
+            stored: &backend.stored,
+            chunks: &backend.chunks,
+            sha256: &backend.expected_sha256,
+        };
+        let uri = &backend.info.path;
+        let source = MemberSource::new(&self.source, entry_idx, checks, self.pieces.as_mut());
+        let mut window = source.len().min(INITIAL_FLAC_WINDOW as u64) as usize;
+        let (info, audio_offset) = loop {
+            self.scratch.resize(window.max(self.scratch.len()), 0);
+            source
+                .read_exact_at(0, &mut self.scratch[..window])
+                .map_err(|e| {
+                    (source.fault.take()).unwrap_or_else(|| Fault::Damage(e.to_string()))
+                })?;
+            match parse_stream_info(&self.scratch[..window]) {
+                // A picture before the sound can be long.
+                Err(FlacError::Truncated) if (window as u64) < source.len() => {
+                    window = (source.len()).min(window as u64 * 2) as usize;
+                }
+                Ok((info, _)) if info.bits_per_sample != 16 => {
+                    return coded(
+                        Code::FlacDecodeMismatch,
+                        format!("{uri}: expected 16-bit stereo"),
+                    );
+                }
+                Ok(found) => break found,
+                Err(error) => return coded(Code::FlacDecodeMismatch, format!("{uri}: {error}")),
+            }
+        };
+        v1_open::check_stream_info(
+            uri,
+            info.total_samples,
+            info.sample_rate,
+            backend.info.frames,
+        )
+        .map_err(refused)?;
+        backend.codec_state = EntryCodecState::Flac {
+            info,
+            audio_offset: audio_offset as u64,
+            anchors: vec![FlacAnchor {
+                sample_offset: 0,
+                rel_byte_offset: 0,
+                frame_number: Some(0),
+            }],
+        };
+        // From here on each piece is checked when it is read.
+        backend.integrity_verified = true;
+        backend.member = None;
+        Ok(())
+    }
+
+    /// The samples of an entry from `start_frame`, and silence after its end.
+    fn read_whole_samples(
+        &mut self,
+        entry_idx: usize,
+        start_frame: u64,
+        frames: usize,
+    ) -> Checked<Vec<[i16; CHANNELS]>> {
+        let mut samples = vec![0.0; frames * CHANNELS];
+        self.read_entry_frames(entry_idx, start_frame, &mut samples)?;
+        let both = samples.as_chunks::<CHANNELS>().0.iter();
+        Ok(both.map(|s| s.map(|s| (s * 32_768.0) as i16)).collect())
+    }
+
+    fn mix_block(
+        &mut self,
+        entry_idx: usize,
+        parts: &[usize],
+        target_frame: u64,
+    ) -> Checked<(u64, u32, Box<[f32]>)> {
+        let (start, frames) = self.made_block(entry_idx, target_frame);
+        let mut sum = vec![[0i32; CHANNELS]; frames];
+        for &part in parts {
+            for (into, samples) in sum
+                .iter_mut()
+                .zip(self.read_whole_samples(part, start, frames)?)
+            {
+                *into = std::array::from_fn(|c| into[c] + i32::from(samples[c]));
+            }
+        }
+        let mixed = sum.into_iter().map(|s| s.map(v1_open::whole_sample));
+        Ok((start, frames as u32, to_f32(mixed)))
+    }
+
+    fn fade_block(
+        &mut self,
+        entry_idx: usize,
+        (from, to): (Option<usize>, Option<usize>),
+        curve: JoinCurve,
+        target_frame: u64,
+    ) -> Checked<(u64, u32, Box<[f32]>)> {
+        let all = self.backends[entry_idx].info.frames;
+        let (start, frames) = self.made_block(entry_idx, target_frame);
+        let out_of = match from {
+            Some(scene) => {
+                let begins = self.backends[scene].info.frames - all;
+                Some(self.read_whole_samples(scene, begins + start, frames)?)
+            }
+            None => None,
+        };
+        let into = match to {
+            Some(scene) => Some(self.read_whole_samples(scene, start, frames)?),
+            None => None,
+        };
+        let faded = (0..frames).map(|at| {
+            let (from, to) = (out_of.as_ref().map(|s| s[at]), into.as_ref().map(|s| s[at]));
+            v1_open::fade(from, to, start as usize + at, all as usize, curve)
+        });
+        Ok((start, frames as u32, to_f32(faded)))
+    }
+
+    fn made_block(&self, entry_idx: usize, target_frame: u64) -> (u64, usize) {
+        let start = target_frame - target_frame % MADE_BLOCK_FRAMES;
+        let left = self.backends[entry_idx].info.frames - start;
+        (start, left.min(MADE_BLOCK_FRAMES) as usize)
     }
 
     /// Streams `scenes[scene_idx]` in bounded 4096-frame windows to compute the self-loop seam

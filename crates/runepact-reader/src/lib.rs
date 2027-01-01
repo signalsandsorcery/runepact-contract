@@ -198,7 +198,7 @@ pub fn open_with(bytes: &[u8], limits: &Limits) -> Result<Song, Refusal> {
             ),
         });
     }
-    if v1_open::looks_like_v1_open(bytes) {
+    if v1_open::looks_like_v1_open(&bytes) {
         return v1_open::open_v1_open(bytes, limits);
     }
     let mut version = archive::learn_version(bytes);
