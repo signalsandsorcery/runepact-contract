@@ -2,7 +2,7 @@
 
 **Reads and checks the first draft of the `.sasplay` manifest: a JSON file that names themes, their parts and the transitions between them.**
 
-> **To open a song that was made with Signals & Sorcery Studio, use
+> **To open a song that was made with Signals & Sorcery Lab, use
 > [`runepact-reader`](https://github.com/signalsandsorcery/runepact-contract/tree/main/crates/runepact-reader).** Such a
 > song is one file with its audio inside (format version 2 or 3). This crate reads version 1, which is only a manifest.
 
@@ -37,6 +37,6 @@ A manifest that breaks a rule is refused, and the error says which one: a theme 
 
 It opens no audio and plays nothing.
 
-**Status** · A draft (0.1.0), and no longer the format that Studio writes.
+**Status** · A draft (0.1.0), and no longer the format that Lab writes.
 
 MIT.
