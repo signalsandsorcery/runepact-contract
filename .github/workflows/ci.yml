@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-latest, windows-latest]
+        os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -63,6 +63,7 @@ jobs:
           test -n "$digest"
           echo "$digest  $RUNNER_TEMP/kit/expected.json" | sha256sum --check
       - run: python3 -EB conformance/generator/conformance_kit.py check "$RUNNER_TEMP/kit"
+      - run: python3 -EB python/runepact_v1_open.py
   wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 30

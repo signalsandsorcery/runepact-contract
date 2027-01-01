@@ -1,0 +1,23 @@
+[package]
+name = "runepact-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# Depends on runepact-core; published right after runepact-core is on crates.io.
+publish = false
+description = "No-std Layer-3 live wire protocol (HorizonClock, MusicalIntent, QualityTier, and 4-step Materialization handshake) for Runepact 1.0."
+readme = "../../README.md"
+
+[features]
+default = []
+std = ["runepact-core/std", "serde/std", "serde_json/std"]
+
+[dependencies]
+runepact-core = { path = "../runepact-core", default-features = false }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }

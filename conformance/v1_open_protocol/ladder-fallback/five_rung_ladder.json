@@ -1,0 +1,66 @@
+{
+  "description": "5-rung realization ladder resolution vector: RealtimeGenerative -> AotGenerative -> SymbolicScore -> BakedAudio -> ParametricJoin resolves deterministically per consumer capability profile.",
+  "expectReader": "ok",
+  "expectWriter": "ok",
+  "expectedBaselineRungIndex": 3,
+  "expectedSymbolicOnlyRungIndex": 2,
+  "work": {
+    "protocolVersion": "1.0.0",
+    "workId": "ladder-5-rung",
+    "title": "Five-Rung Fallback Proof",
+    "ticksPerQuarter": 960,
+    "entryNode": "bridge",
+    "nodes": [
+      {
+        "id": "bridge",
+        "milliBpm": 124000,
+        "meter": { "numerator": 4, "denominator": 4 },
+        "lengthTicks": 7680,
+        "realizations": [
+          {
+            "kind": "realtime-generative",
+            "conditioningBus": ["phase", "expression:energy"],
+            "maxBlockLatencyMs": 10,
+            "vendor": { "org.open.npu": { "precision": "fp16" } }
+          },
+          {
+            "kind": "aot-generative",
+            "leadTimeBars": 2,
+            "conditioning": {
+              "targetSpanTicks": 7680,
+              "roles": ["harmony"]
+            }
+          },
+          {
+            "kind": "symbolic-score",
+            "patchFamily": "electric-piano",
+            "notes": [
+              { "startTick": 0, "durationTicks": 3840, "pitch": 62, "velocity": 0.75 },
+              { "startTick": 3840, "durationTicks": 3840, "pitch": 65, "velocity": 0.8 }
+            ]
+          },
+          {
+            "kind": "baked-audio",
+            "busLayout": "stereo-master",
+            "sampleRateHz": 48000,
+            "assets": [
+              {
+                "assetId": "bridge_flac",
+                "uri": "audio/bridge.flac",
+                "codec": "flac",
+                "firstSample": 0,
+                "frameCount": 185806,
+                "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            ]
+          },
+          {
+            "kind": "parametric-join",
+            "curve": "equal-power",
+            "overlapTicks": 480
+          }
+        ]
+      }
+    ]
+  }
+}

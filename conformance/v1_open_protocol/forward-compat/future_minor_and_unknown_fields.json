@@ -1,0 +1,47 @@
+{
+  "description": "Forward-compatibility vector: unknown minor version 1.9.0, unknown top-level/node extension fields, unknown extensionsUsed, and non-4096 QOA asset offset must pass verify_reader while failing strict 1.0.0 verify_writer.",
+  "expectReader": "ok",
+  "expectWriter": "UNSUPPORTED_PROTOCOL_VERSION",
+  "work": {
+    "protocolVersion": "1.9.0",
+    "workId": "future-2034-work",
+    "title": "Future Spatial Work",
+    "ticksPerQuarter": 960,
+    "entryNode": "room",
+    "extensionsUsed": ["runepact.holographic_stage.v3", "runepact.neural_timbre.v2"],
+    "futureTopLevelField": { "hologram": true, "channels": 64 },
+    "nodes": [
+      {
+        "id": "room",
+        "milliBpm": 98500,
+        "meter": { "numerator": 5, "denominator": 4, "groupings": [3, 2] },
+        "lengthTicks": 9600,
+        "futureNodeField": [1, 2, 3],
+        "expression": {
+          "energy": 0.4,
+          "density": 0.3,
+          "tension": 0.2,
+          "warmth": 0.9,
+          "custom": { "custom:rain": 0.75 }
+        },
+        "realizations": [
+          {
+            "kind": "baked-audio",
+            "busLayout": "stereo-master",
+            "sampleRateHz": 96000,
+            "assets": [
+              {
+                "assetId": "room_qoa",
+                "uri": "audio/room.qoa",
+                "codec": "qoa",
+                "firstSample": 999,
+                "frameCount": 192000,
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,125 @@
+[
+  {
+    "name": "unsupported_required_extension",
+    "expectReader": "UNSUPPORTED_REQUIRED_EXTENSION",
+    "work": {
+      "protocolVersion": "1.0.0",
+      "workId": "hostile-req-ext",
+      "title": "Unsupported Required Extension",
+      "entryNode": "a",
+      "extensionsUsed": ["runepact.quantum_codec.v9"],
+      "extensionsRequired": ["runepact.quantum_codec.v9"],
+      "nodes": [
+        {
+          "id": "a",
+          "milliBpm": 120000,
+          "meter": { "numerator": 4, "denominator": 4 },
+          "lengthTicks": 3840,
+          "realizations": [{ "kind": "parametric-join", "curve": "hard-cut", "overlapTicks": 0 }]
+        }
+      ]
+    }
+  },
+  {
+    "name": "misaligned_flac_first_sample",
+    "expectReader": "INVALID_BAKED_AUDIO_BINDING",
+    "work": {
+      "protocolVersion": "1.0.0",
+      "workId": "hostile-flac-align",
+      "title": "Misaligned FLAC",
+      "entryNode": "a",
+      "nodes": [
+        {
+          "id": "a",
+          "milliBpm": 120000,
+          "meter": { "numerator": 4, "denominator": 4 },
+          "lengthTicks": 3840,
+          "realizations": [
+            {
+              "kind": "baked-audio",
+              "busLayout": "stereo-master",
+              "sampleRateHz": 48000,
+              "assets": [
+                {
+                  "assetId": "bad_flac",
+                  "uri": "audio/bad.flac",
+                  "codec": "flac",
+                  "firstSample": 2048,
+                  "frameCount": 48000,
+                  "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "silence_reserved_node_id",
+    "expectReader": "INVALID_GRAPH_TOPOLOGY",
+    "work": {
+      "protocolVersion": "1.0.0",
+      "workId": "hostile-silence-node",
+      "title": "Reserved SILENCE Node",
+      "entryNode": "SILENCE",
+      "nodes": [
+        {
+          "id": "SILENCE",
+          "milliBpm": 120000,
+          "meter": { "numerator": 4, "denominator": 4 },
+          "lengthTicks": 3840,
+          "realizations": [{ "kind": "parametric-join", "curve": "hard-cut", "overlapTicks": 0 }]
+        }
+      ]
+    }
+  },
+  {
+    "name": "expression_above_unit_range",
+    "expectReader": "EXPRESSION_OUT_OF_RANGE",
+    "work": {
+      "protocolVersion": "1.0.0",
+      "workId": "hostile-expr",
+      "title": "Out of Range Energy",
+      "entryNode": "a",
+      "nodes": [
+        {
+          "id": "a",
+          "milliBpm": 120000,
+          "meter": { "numerator": 4, "denominator": 4 },
+          "lengthTicks": 3840,
+          "expression": { "energy": 1.25, "density": 0.5, "tension": 0.2, "warmth": 0.5 },
+          "realizations": [{ "kind": "parametric-join", "curve": "hard-cut", "overlapTicks": 0 }]
+        }
+      ]
+    }
+  },
+  {
+    "name": "unknown_cue_marker_on_edge",
+    "expectReader": "UNKNOWN_CUE_MARKER",
+    "work": {
+      "protocolVersion": "1.0.0",
+      "workId": "hostile-cue",
+      "title": "Missing Cue Marker",
+      "entryNode": "a",
+      "nodes": [
+        {
+          "id": "a",
+          "milliBpm": 120000,
+          "meter": { "numerator": 4, "denominator": 4 },
+          "lengthTicks": 3840,
+          "realizations": [{ "kind": "parametric-join", "curve": "hard-cut", "overlapTicks": 0 }]
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "from": "a",
+          "to": "SILENCE",
+          "quantization": { "kind": "cue", "cueId": "nonexistent" },
+          "realizations": [{ "kind": "parametric-join", "curve": "hard-cut", "overlapTicks": 0 }]
+        }
+      ]
+    }
+  }
+]

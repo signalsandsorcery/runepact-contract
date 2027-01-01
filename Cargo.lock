@@ -101,6 +101,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "runepact-container"
+version = "0.1.0"
+dependencies = [
+ "runepact-core",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "runepact-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "runepact-reader"
 version = "0.1.0"
 dependencies = [
@@ -108,6 +126,15 @@ dependencies = [
  "scriptorium-flac",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "runepact-wire"
+version = "0.1.0"
+dependencies = [
+ "runepact-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

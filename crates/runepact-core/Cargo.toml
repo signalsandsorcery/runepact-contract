@@ -1,0 +1,21 @@
+[package]
+name = "runepact-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = true
+description = "No-std Layer-1 musical ontology and Layer-2 realization ladders for the Runepact open interactive music protocol."
+readme = "../../README.md"
+
+[features]
+default = []
+std = ["serde/std", "serde_json/std"]
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }

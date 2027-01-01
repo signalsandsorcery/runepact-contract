@@ -1,0 +1,152 @@
+{
+  "description": "Golden two-node adaptive work with 7/8 additive meter, microtonal-ready HarmonicMap, vocal/drum occupancy windows, and multi-rung AOT -> BakedAudio -> ParametricJoin ladders.",
+  "expectReader": "ok",
+  "expectWriter": "ok",
+  "work": {
+    "protocolVersion": "1.0.0",
+    "workId": "golden-two-node-01",
+    "title": " Solstice Pulse",
+    "ticksPerQuarter": 960,
+    "entryNode": "verse",
+    "extensionsUsed": ["runepact.visual_glyphs.v1"],
+    "pact": {
+      "lockedRoles": ["vocals"],
+      "lockedHarmony": true,
+      "allowTraversalSteering": true,
+      "allowRoleReplacement": ["drums"],
+      "allowOverlayAudio": true,
+      "allowMasterProcessing": true,
+      "allowGenerativeRealization": ["edges"]
+    },
+    "provenance": {
+      "humanAuthors": ["Reference Ensemble"],
+      "contentSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "nodes": [
+      {
+        "id": "verse",
+        "title": "Verse in 7/8",
+        "milliBpm": 116000,
+        "meter": { "numerator": 7, "denominator": 8, "groupings": [2, 2, 3] },
+        "lengthTicks": 13440,
+        "postExitTailTicks": 1920,
+        "safeLoopSpan": { "startTick": 0, "endTick": 13440 },
+        "cueMarkers": { "turnaround": 6720 },
+        "harmonicMap": {
+          "tuning": { "kind": "equal-12", "referenceHz": 440.0 },
+          "tonalCenter": { "rootPitchClass": 2, "scaleMask": 2741, "label": "D Dorian" },
+          "chordTimeline": [
+            {
+              "startTick": 0,
+              "endTick": 6720,
+              "rootPitchClass": 2,
+              "bassPitchClass": 2,
+              "intervalMask": 145,
+              "symbol": "Dm7",
+              "functionTension": 0.25
+            },
+            {
+              "startTick": 6720,
+              "endTick": 13440,
+              "rootPitchClass": 7,
+              "bassPitchClass": 7,
+              "intervalMask": 149,
+              "symbol": "G7",
+              "functionTension": 0.65
+            }
+          ]
+        },
+        "occupancy": {
+          "vocalWindows": [[0, 3360], [10080, 13440]],
+          "drumTransientTicks": [0, 960, 1920, 3360],
+          "kickTicks": [0, 1920],
+          "snareTicks": [960, 3360]
+        },
+        "expression": { "energy": 0.55, "density": 0.5, "tension": 0.35, "warmth": 0.7 },
+        "realizations": [
+          {
+            "kind": "baked-audio",
+            "busLayout": "role-buses",
+            "sampleRateHz": 48000,
+            "assets": [
+              {
+                "assetId": "verse_drums",
+                "uri": "audio/verse_drums.flac",
+                "codec": "flac",
+                "role": "drums",
+                "firstSample": 4096,
+                "trimStartFrames": 0,
+                "frameCount": 192000,
+                "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "chorus",
+        "title": "Chorus in 4/4",
+        "milliBpm": 116000,
+        "meter": { "numerator": 4, "denominator": 4 },
+        "lengthTicks": 15360,
+        "preEntryTicks": 480,
+        "postExitTailTicks": 960,
+        "expression": { "energy": 0.85, "density": 0.8, "tension": 0.5, "warmth": 0.6 },
+        "realizations": [
+          {
+            "kind": "baked-audio",
+            "busLayout": "stereo-master",
+            "sampleRateHz": 44100,
+            "assets": [
+              {
+                "assetId": "chorus_mix",
+                "uri": "audio/chorus_mix.opus",
+                "codec": "opus",
+                "firstSample": 137,
+                "trimStartFrames": 0,
+                "frameCount": 176400,
+                "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "id": "verse-to-chorus",
+        "from": "verse",
+        "to": "chorus",
+        "quantization": { "kind": "cue", "cueId": "turnaround" },
+        "overlapTicks": 960,
+        "realizations": [
+          {
+            "kind": "aot-generative",
+            "leadTimeBars": 4,
+            "conditioning": {
+              "targetSpanTicks": 3840,
+              "roles": ["drums", "bass"],
+              "forbiddenRoles": ["vocals"],
+              "energyContour": [
+                { "tick": 0, "value": 0.55 },
+                { "tick": 3840, "value": 0.85 }
+              ],
+              "tailAnchor": { "nodeId": "verse", "spanTicks": 1920 },
+              "headAnchor": { "nodeId": "chorus", "spanTicks": 1920 },
+              "intentTags": ["drum-fill", "riser"],
+              "determinismSeed": 1001
+            },
+            "vendor": {
+              "org.example.synth": { "quality": "draft" }
+            }
+          },
+          {
+            "kind": "parametric-join",
+            "curve": "equal-power",
+            "overlapTicks": 960
+          }
+        ]
+      }
+    ]
+  }
+}

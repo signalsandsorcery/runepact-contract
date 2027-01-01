@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/runepact", "crates/runepact-reader", "crates/runepact-writer"]
+members = [
+    "crates/runepact",
+    "crates/runepact-core",
+    "crates/runepact-wire",
+    "crates/runepact-container",
+    "crates/runepact-reader",
+    "crates/runepact-writer",
+]
 
 [workspace.package]
 version = "0.1.0"
