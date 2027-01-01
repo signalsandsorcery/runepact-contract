@@ -7,7 +7,7 @@ use std::f64::consts::FRAC_PI_2;
 
 use runepact_container::{ContainerError, ContainerErrorCode, open_sasplay_archive};
 use runepact_core::{
-    AudioCodec as CoreAudioCodec, BakedAudioAsset, CoreError, CoreErrorCode, JoinCurve,
+    ArtistPact, AudioCodec as CoreAudioCodec, BakedAudioAsset, CoreError, CoreErrorCode, JoinCurve,
     RealizationSpec, RunepactWork, SILENCE_NODE_ID, parse_work_json, ticks_to_frames,
     verify_reader,
 };
@@ -146,6 +146,7 @@ pub(crate) struct Plan {
     pub stay: Option<Stay>,
     pub final_silence_frames: usize,
     pub joins: BTreeMap<(Edge, Edge), PlannedJoin>,
+    pub pact: ArtistPact,
 }
 
 pub(crate) struct PlannedScene {
@@ -482,6 +483,7 @@ pub(crate) fn plan(work: &RunepactWork, limits: &Limits) -> Result<Plan, Refusal
         stay,
         final_silence_frames: FINAL_SILENCE_FRAMES,
         joins,
+        pact: work.pact.clone(),
     })
 }
 
@@ -571,6 +573,7 @@ pub(crate) fn open_v1_open(bytes: &[u8], limits: &Limits) -> Result<Song, Refusa
         joins,
         multi_stem: false,
         qoa_stems: false,
+        pact: plan.pact,
     })
 }
 

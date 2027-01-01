@@ -25,6 +25,7 @@ mod vfs;
 use std::fmt;
 
 pub use rules::{MULTI_STEM_V1, QOA_STEMS_V1};
+pub use runepact_core::{ArtistPact, RoleId};
 pub use seam::{SEAM_FRAMES, Seam, SeamScan};
 pub use song::{
     AudioCodec, CHANNELS, Clip, Edge, Join, RATE, Scene, Song, Span, Stay, StemLayer, Step,

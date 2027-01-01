@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use runepact_core::ArtistPact;
 use serde_json::Value;
 
 use crate::rules::{ParsedStemSpec, endpoint, field, list, object, text, whole};
@@ -252,9 +253,16 @@ pub struct Song {
     pub(crate) joins: BTreeMap<(Edge, Edge), Join>,
     pub(crate) multi_stem: bool,
     pub(crate) qoa_stems: bool,
+    pub(crate) pact: ArtistPact,
 }
 
 impl Song {
+    /// What the artist lets others do with the song: speak over it, process it, steer it, change its harmony. A player
+    /// that offers such things asks here first. Only a song of protocol 1 can say it; for any other all is allowed.
+    pub fn pact(&self) -> &ArtistPact {
+        &self.pact
+    }
+
     /// Returns `true` when the song declares `"multi-stem-v1"`.
     pub fn has_multi_stem(&self) -> bool {
         self.multi_stem
@@ -413,6 +421,7 @@ impl Song {
             joins,
             multi_stem,
             qoa_stems,
+            pact: ArtistPact::default(),
         };
         if let Some(place) = stay_place {
             built.stay = Some(Stay {

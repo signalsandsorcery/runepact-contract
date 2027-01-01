@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use runepact_container::PROGRESSIVE_CHUNK_BYTES;
-use runepact_core::{BakedAudioAsset, JoinCurve};
+use runepact_core::{ArtistPact, BakedAudioAsset, JoinCurve};
 use scriptorium_codec::qoa::{self, QOA_FRAME_LEN, QoaHeader};
 use scriptorium_flac::{DecodedFrame, FlacError, StreamInfo, decode_frame_at, parse_stream_info};
 use serde_json::Value;
@@ -576,6 +576,7 @@ pub struct StreamingSong<R> {
     joins: BTreeMap<(Edge, Edge), StreamingJoin>,
     multi_stem: bool,
     qoa_stems: bool,
+    pact: ArtistPact,
     entries: Vec<AudioEntryInfo>,
     backends: Vec<EntryBackend>,
     by_path: BTreeMap<String, usize>,
@@ -1137,6 +1138,7 @@ fn build_v1_streaming<R: ReadAt>(
         joins,
         multi_stem: false,
         qoa_stems: false,
+        pact: plan.pact,
         entries: backends[..listed].iter().map(|b| b.info.clone()).collect(),
         backends,
         by_path,
@@ -1547,6 +1549,7 @@ fn build_streaming<R: ReadAt>(
         joins,
         multi_stem,
         qoa_stems,
+        pact: ArtistPact::default(),
         entries,
         backends,
         by_path,
@@ -1994,6 +1997,12 @@ impl<R: ReadAt> StreamingSong<R> {
     /// Final silence duration after the exit join, in frames.
     pub fn final_silence_frames(&self) -> usize {
         self.final_silence_frames
+    }
+
+    /// What the artist lets others do with the song: speak over it, process it, steer it, change its harmony. A player
+    /// that offers such things asks here first. Only a song of protocol 1 can say it; for any other all is allowed.
+    pub fn pact(&self) -> &ArtistPact {
+        &self.pact
     }
 
     /// Returns `true` when `"multi-stem-v1"` is declared on the archive.

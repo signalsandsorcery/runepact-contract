@@ -84,9 +84,19 @@ fn pack(
     edges: &[Value],
     members: &BTreeMap<String, Vec<u8>>,
 ) -> Vec<u8> {
+    pack_with(&json!({}), route, nodes, edges, members)
+}
+
+fn pack_with(
+    pact: &Value,
+    route: &[&str],
+    nodes: &[Value],
+    edges: &[Value],
+    members: &BTreeMap<String, Vec<u8>>,
+) -> Vec<u8> {
     let work = json!({
         "protocolVersion": "1.0.0", "workId": "pieces", "title": "Pieces", "ticksPerQuarter": 960,
-        "entryNode": route[0], "nodes": nodes, "edges": edges, "defaultRoute": route,
+        "entryNode": route[0], "nodes": nodes, "edges": edges, "defaultRoute": route, "pact": pact,
     });
     write_sasplay_archive(&serde_json::from_value(work).unwrap(), members).unwrap()
 }
@@ -857,4 +867,51 @@ fn a_directory_that_lies_is_refused_as_by_the_reader_of_a_whole_song() {
             .code,
         code
     );
+}
+
+#[test]
+fn what_the_artist_allows_is_told_by_every_way_to_open() {
+    let song = |pact: Value| {
+        let mut b = Builder {
+            members: BTreeMap::new(),
+        };
+        let sound = b.asset("a", flac(&noise(96_000, 1, 60), 4096), 96_000, true);
+        let node = node("a", baked("stereo-master", &[sound]));
+        pack_with(&pact, &["a"], &[node], &[], &b.members)
+    };
+    for (pact, told) in [
+        (json!({}), [true, true, true, false]),
+        (
+            json!({"allowOverlayAudio": false}),
+            [false, true, true, false],
+        ),
+        (
+            json!({"allowMasterProcessing": false}),
+            [true, false, true, false],
+        ),
+        (
+            json!({"allowTraversalSteering": false}),
+            [true, true, false, false],
+        ),
+        (json!({"lockedHarmony": true}), [true, true, true, true]),
+    ] {
+        let bytes = song(pact);
+        let flags = |pact: &runepact_reader::ArtistPact| {
+            [
+                pact.allow_overlay_audio,
+                pact.allow_master_processing,
+                pact.allow_traversal_steering,
+                pact.locked_harmony,
+            ]
+        };
+        assert_eq!(flags(runepact_reader::open(&bytes).unwrap().pact()), told);
+        assert_eq!(
+            flags(open_streaming(&bytes[..], 1 << 20).unwrap().pact()),
+            told
+        );
+        assert_eq!(
+            flags(open_streaming_lazy(&bytes[..], 1 << 20).unwrap().pact()),
+            told
+        );
+    }
 }
