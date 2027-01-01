@@ -7,14 +7,13 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::rules::{ParsedStemSpec, endpoint, field, list, object, text, whole};
+use crate::seam::{SEAM_FRAMES, Seam, SeamScan};
 use crate::{Checked, damage};
 
 /// Frames per second of every song.
 pub const RATE: u32 = 48_000;
 /// Every primary song clip is stereo.
 pub const CHANNELS: usize = 2;
-/// The fade where a scene meets itself and its loop is not clean.
-pub(crate) const SEAM_FRAMES: usize = 480;
 
 /// Stored audio codec of an archive member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -525,45 +524,23 @@ pub(crate) fn stay_frames(stay: &Value) -> Checked<Range<usize>> {
     }
 }
 
-/// How a scene meets itself where the arrangement wraps onto it. A clean loop, whose jump from the last frame to the
-/// first is no larger than its largest inner step, stays as it is. Otherwise the two edges fade into each other. A
-/// scene too short for the fade also stays as it is.
+/// How a scene of this sound meets itself: [`SeamScan`]'s answer as a [`Join`].
 pub(crate) fn seam(clip: &Clip) -> Join {
-    let (samples, frames) = (clip.samples(), clip.frames());
-    let step = |channel: usize, from: usize, to: usize| {
-        (i32::from(samples[to * CHANNELS + channel])
-            - i32::from(samples[from * CHANNELS + channel]))
-        .abs()
+    let frames = clip.frames();
+    let mut scan = SeamScan::new(frames);
+    scan.add(clip.samples().as_chunks::<CHANNELS>().0);
+    let (faded, leave_at, enter_at) = match scan.finish() {
+        Some(Seam::Fade(faded)) => (
+            Arc::from(faded.as_flattened()),
+            frames - SEAM_FRAMES,
+            SEAM_FRAMES,
+        ),
+        _ => (Arc::from([]), frames, 0),
     };
-    let inner = (0..CHANNELS).flat_map(|channel| (1..frames).map(move |at| (channel, at)));
-    let inner = inner
-        .map(|(channel, at)| step(channel, at - 1, at))
-        .max()
-        .unwrap_or(0);
-    let jump = (0..CHANNELS)
-        .map(|channel| step(channel, frames - 1, 0))
-        .max()
-        .unwrap_or(0);
-    if jump <= inner || frames < 2 * SEAM_FRAMES {
-        return Join {
-            clip: Clip::new(Arc::from([])),
-            leave_at: frames,
-            enter_at: 0,
-            stems: Vec::new(),
-        };
-    }
-    let end = SEAM_FRAMES as i64 - 1;
-    let tail = &samples[(frames - SEAM_FRAMES) * CHANNELS..];
-    let faded = (0..SEAM_FRAMES * CHANNELS).map(|at| {
-        let along = (at / CHANNELS) as i64;
-        let mixed = i64::from(tail[at]) * (end - along) + i64::from(samples[at]) * along;
-        // Half away from zero, as the exporter rounds; between two samples, so it fits.
-        (mixed.signum() * ((mixed.abs() + end / 2) / end)) as i16
-    });
     Join {
-        clip: Clip::new(faded.collect()),
-        leave_at: frames - SEAM_FRAMES,
-        enter_at: SEAM_FRAMES,
+        clip: Clip::new(faded),
+        leave_at,
+        enter_at,
         stems: Vec::new(),
     }
 }

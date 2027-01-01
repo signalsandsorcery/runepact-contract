@@ -13,9 +13,8 @@ use runepact_core::{
 };
 use scriptorium_flac::decode_stereo_16;
 
-use crate::song::{
-    CHANNELS, Clip, Edge, Join, ParsedSceneMeta, RATE, SEAM_FRAMES, Scene, Song, Stay, seam,
-};
+use crate::seam::SEAM_FRAMES;
+use crate::song::{CHANNELS, Clip, Edge, Join, ParsedSceneMeta, RATE, Scene, Song, Stay, seam};
 use crate::vfs::ReadAt;
 use crate::{Code, Limits, Refusal};
 

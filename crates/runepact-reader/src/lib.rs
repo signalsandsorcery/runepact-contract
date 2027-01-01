@@ -16,6 +16,7 @@
 
 mod archive;
 mod rules;
+mod seam;
 mod song;
 mod streaming;
 mod v1_open;
@@ -24,12 +25,14 @@ mod vfs;
 use std::fmt;
 
 pub use rules::{MULTI_STEM_V1, QOA_STEMS_V1};
+pub use seam::{SEAM_FRAMES, Seam, SeamScan};
 pub use song::{
     AudioCodec, CHANNELS, Clip, Edge, Join, RATE, Scene, Song, Span, Stay, StemLayer, Step,
 };
 pub use streaming::{
     AudioEntryInfo, EntryRef, StreamingJoin, StreamingScene, StreamingSong, StreamingStemLayer,
-    open_streaming, open_streaming_lazy, open_streaming_lazy_with, open_streaming_with,
+    open_streaming, open_streaming_lazy, open_streaming_lazy_with, open_streaming_unlooped_with,
+    open_streaming_with,
 };
 pub use vfs::{CallbackReadAt, ReadAt, ReadAtError};
 
