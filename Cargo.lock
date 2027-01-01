@@ -122,6 +122,8 @@ dependencies = [
 name = "runepact-reader"
 version = "0.1.0"
 dependencies = [
+ "runepact-container",
+ "runepact-core",
  "scriptorium-codec",
  "scriptorium-flac",
  "serde_json",

@@ -123,7 +123,7 @@ pub struct Scene {
     pub bpm: Option<f64>,
     /// The whole scene. What sounds is a part of it: its joins replace its edges.
     pub clip: Clip,
-    meta: ParsedSceneMeta,
+    pub(crate) meta: ParsedSceneMeta,
 }
 
 impl Scene {
@@ -184,7 +184,7 @@ pub struct Join {
     pub leave_at: usize,
     /// The frame the incoming scene starts at.
     pub enter_at: usize,
-    stems: Vec<StemLayer>,
+    pub(crate) stems: Vec<StemLayer>,
 }
 
 impl Join {
@@ -250,9 +250,9 @@ pub struct Song {
     pub stay: Option<Stay>,
     /// Silence after the last exit, in frames.
     pub final_silence_frames: usize,
-    joins: BTreeMap<(Edge, Edge), Join>,
-    multi_stem: bool,
-    qoa_stems: bool,
+    pub(crate) joins: BTreeMap<(Edge, Edge), Join>,
+    pub(crate) multi_stem: bool,
+    pub(crate) qoa_stems: bool,
 }
 
 impl Song {
@@ -528,7 +528,7 @@ pub(crate) fn stay_frames(stay: &Value) -> Checked<Range<usize>> {
 /// How a scene meets itself where the arrangement wraps onto it. A clean loop, whose jump from the last frame to the
 /// first is no larger than its largest inner step, stays as it is. Otherwise the two edges fade into each other. A
 /// scene too short for the fade also stays as it is.
-fn seam(clip: &Clip) -> Join {
+pub(crate) fn seam(clip: &Clip) -> Join {
     let (samples, frames) = (clip.samples(), clip.frames());
     let step = |channel: usize, from: usize, to: usize| {
         (i32::from(samples[to * CHANNELS + channel])
