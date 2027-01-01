@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/runepact-reader"
 keywords.workspace = true
 categories.workspace = true
 # Not on crates.io until scriptorium-flac is.
