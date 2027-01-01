@@ -618,9 +618,178 @@ class Pack:
         ]
         return _stored_zip(zip_entries)
 
-    def save(self, path: str | Path) -> Path:
+    def to_v1_open_bytes(self) -> bytes:
+        """Build a 4-layer Runepact 1.0 (`protocolVersion: "1.0.0"`) Stored-ZIP `.sasplay` container."""
+        if not self._scenes:
+            raise ValueError("Add at least one scene before building")
+        by_id = {s.scene_id: i for i, s in enumerate(self._scenes)}
+        order_ids = self._order if self._order is not None else [s.scene_id for s in self._scenes]
+        order = [by_id[sid] for sid in order_ids]
+        if any(order[i] == order[i + 1] for i in range(len(order) - 1)):
+            raise ValueError("Arrangement order cannot repeat the same scene twice in a row")
+
+        progressive_chunk = 1_048_576
+        encoded_members: list[tuple[str, bytes]] = []
+        nodes: list[dict[str, object]] = []
+
+        for s in self._scenes:
+            pcm = array("h", s.samples)
+            flac_bytes, _blocks = encode_flac_with_blocks(pcm)
+            uri = f"audio/clip-{s.scene_id}.flac"
+            digest = sha256(flac_bytes).hexdigest()
+            chunks = [
+                sha256(flac_bytes[off : off + progressive_chunk]).hexdigest()
+                for off in range(0, len(flac_bytes), progressive_chunk)
+            ]
+            encoded_members.append((uri, flac_bytes))
+
+            energy = max(0.0, min(1.0, s.energy)) if s.energy is not None else 0.5
+            warmth = max(0.0, min(1.0, s.valence)) if s.valence is not None else 0.5
+            beat_ticks = [
+                t
+                for f in s.beat_frames
+                for t in [round(f * s.bpm / TICK)]
+                if 0 <= t < s.ticks
+            ]
+            node: dict[str, object] = {
+                "id": s.scene_id,
+                "title": s.name,
+                "milliBpm": s.bpm * 1000,
+                "meter": {"numerator": 4, "denominator": 4},
+                "lengthTicks": s.ticks,
+                "safeLoopSpan": {"startTick": 0, "endTick": s.ticks},
+                "expression": {
+                    "energy": energy,
+                    "density": 0.5,
+                    "tension": round(max(0.0, min(1.0, energy * 0.6)), 4),
+                    "warmth": warmth,
+                },
+                "realizations": [
+                    {
+                        "kind": "baked-audio",
+                        "busLayout": "stereo-master",
+                        "sampleRateHz": RATE,
+                        "assets": [
+                            {
+                                "assetId": f"clip-{s.scene_id}",
+                                "uri": uri,
+                                "codec": "flac",
+                                "firstSample": 0,
+                                "trimStartFrames": s.pickup_frames,
+                                "frameCount": len(pcm) // CHANNELS,
+                                "sha256": digest,
+                                "chunkSha256": chunks,
+                            }
+                        ],
+                    }
+                ],
+            }
+            if beat_ticks:
+                node["occupancy"] = {"drumTransientTicks": sorted(set(beat_ticks))}
+            if s.tail_frames > 0:
+                node["postExitTailTicks"] = max(1, round(s.tail_frames * s.bpm / TICK))
+            if s.tags:
+                node["tags"] = list(s.tags)
+            if s.vendor:
+                node["vendor"] = s.vendor
+            nodes.append(node)
+
+        sides: list[int | None] = [None, *range(len(self._scenes))]
+        edges: list[dict[str, object]] = []
+        for f_idx in sides:
+            for t_idx in sides:
+                if f_idx == t_idx:
+                    continue
+                f_id = self._scenes[f_idx].scene_id if f_idx is not None else None
+                t_id = self._scenes[t_idx].scene_id if t_idx is not None else None
+                src_node = f_id if f_id is not None else "SILENCE"
+                dst_node = t_id if t_id is not None else "SILENCE"
+                edge_id = f"{f_id or 'silence'}-to-{t_id or 'silence'}"
+                ref_bpm = (
+                    self._scenes[f_idx].bpm
+                    if f_idx is not None
+                    else self._scenes[t_idx if t_idx is not None else 0].bpm
+                )
+                given = self._joins.get((f_id, t_id))
+                overlap_frames = given.trim if given is not None else FADE_FRAMES
+                overlap_ticks = max(1, round(overlap_frames * ref_bpm / TICK))
+
+                ladder: list[dict[str, object]] = []
+                if given is not None and given.join_kind != "equal-power":
+                    j_flac, _j_blocks = encode_flac_with_blocks(given.samples)
+                    j_uri = f"audio/{edge_id}.flac"
+                    j_digest = sha256(j_flac).hexdigest()
+                    j_chunks = [
+                        sha256(j_flac[off : off + progressive_chunk]).hexdigest()
+                        for off in range(0, len(j_flac), progressive_chunk)
+                    ]
+                    encoded_members.append((j_uri, j_flac))
+                    ladder.append(
+                        {
+                            "kind": "baked-audio",
+                            "busLayout": "stereo-master",
+                            "sampleRateHz": RATE,
+                            "assets": [
+                                {
+                                    "assetId": edge_id,
+                                    "uri": j_uri,
+                                    "codec": "flac",
+                                    "firstSample": 0,
+                                    "trimStartFrames": 0,
+                                    "frameCount": len(given.samples) // CHANNELS,
+                                    "sha256": j_digest,
+                                    "chunkSha256": j_chunks,
+                                }
+                            ],
+                        }
+                    )
+                ladder.append(
+                    {
+                        "kind": "parametric-join",
+                        "curve": "linear" if (f_id is None or t_id is None) else "equal-power",
+                        "overlapTicks": overlap_ticks,
+                    }
+                )
+                edges.append(
+                    {
+                        "id": edge_id,
+                        "from": src_node,
+                        "to": dst_node,
+                        "quantization": {"kind": "immediate" if f_id is None else "bar"},
+                        "overlapTicks": overlap_ticks,
+                        "realizations": ladder,
+                    }
+                )
+
+        manifest: dict[str, object] = {
+            "protocolVersion": "1.0.0",
+            "workId": self.song_id,
+            "title": self.song_id.replace("-", " ").title(),
+            "ticksPerQuarter": 960,
+            "entryNode": self._scenes[order[0]].scene_id,
+            "defaultRoute": [self._scenes[idx].scene_id for idx in order],
+            "nodes": nodes,
+            "edges": edges,
+        }
+        if self.extensions_used:
+            manifest["extensionsUsed"] = self.extensions_used
+        if self.vendor:
+            manifest["vendor"] = self.vendor
+
+        zip_entries: list[tuple[str, bytes]] = [
+            ("manifest.json", json.dumps(manifest, separators=(",", ":")).encode("utf-8")),
+            *encoded_members,
+        ]
+        return _stored_zip(zip_entries)
+
+    def save(self, path: str | Path, *, protocol_version: str = "3") -> Path:
         out = Path(path)
-        out.write_bytes(self.to_bytes())
+        if str(protocol_version) in ("1", "1.0", "1.0.0"):
+            out.write_bytes(self.to_v1_open_bytes())
+        elif str(protocol_version) == "3":
+            out.write_bytes(self.to_bytes())
+        else:
+            raise ValueError(f"Unsupported protocol_version {protocol_version!r}; expected '3' or '1.0.0'")
         return out
 
 
@@ -642,10 +811,44 @@ def _read_stored_zip(archive_bytes: bytes) -> dict[str, bytes]:
 
 
 def inspect_archive(source: str | Path | bytes) -> dict[str, object]:
-    """Return a concise summary of a `.sasplay` v3 archive."""
+    """Return a concise summary of a `.sasplay` v3 or Runepact 1.x archive."""
     raw = Path(source).read_bytes() if isinstance(source, (str, Path)) else bytes(source)
     members = _read_stored_zip(raw)
     manifest = json.loads(members["manifest.json"].decode("utf-8"))
+    if isinstance(manifest.get("protocolVersion"), str) and str(manifest["protocolVersion"]).startswith("1."):
+        scenes = []
+        for node in manifest.get("nodes", []):
+            frames = 0
+            sample_rate = RATE
+            for rung in node.get("realizations", []):
+                if rung.get("kind") == "baked-audio" and rung.get("assets"):
+                    sample_rate = int(rung.get("sampleRateHz", RATE))
+                    frames = int(rung["assets"][0].get("frameCount", 0))
+                    break
+            bpm = round(int(node.get("milliBpm", 120_000)) / 1000)
+            expr = node.get("expression", {})
+            scenes.append(
+                {
+                    "id": node["id"],
+                    "name": node.get("title", node["id"]),
+                    "bpm": bpm,
+                    "seconds": round(frames / max(1, sample_rate), 3),
+                    "tags": node.get("tags", []),
+                    "energy": expr.get("energy"),
+                }
+            )
+        default_route = manifest.get("defaultRoute") or [n["id"] for n in manifest.get("nodes", [])]
+        return {
+            "songId": manifest["workId"],
+            "protocolVersion": manifest["protocolVersion"],
+            "bytes": len(raw),
+            "extensionsRequired": manifest.get("extensionsRequired", []),
+            "extensionsUsed": manifest.get("extensionsUsed", []),
+            "scenes": scenes,
+            "arrangement": list(default_route),
+            "transitions": len(manifest.get("edges", [])),
+        }
+
     scenes = []
     for sid, s in manifest["song"]["scenes"].items():
         asset = manifest["assets"][s["asset"]]

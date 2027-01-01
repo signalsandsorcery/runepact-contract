@@ -89,6 +89,72 @@ class PythonRunepactSdkTests(unittest.TestCase):
             tmp.flush()
             stream_reference.inspect(Path(tmp.name))
 
+    def test_v1_open_protocol_archive_passes_writer_validator_and_cli_inspect(self) -> None:
+        import json
+        from runepact.__main__ import main as cli_main
+        from runepact.pack import _read_stored_zip
+        import runepact_v1_open
+
+        pack = Pack("open-horizon", extensions_used=["runepact.visual_glyphs.v1"])
+        pack.add_scene(
+            "dawn",
+            _make_wav_bytes(48_000, 220.0),
+            name="Dawn",
+            bpm=120,
+            tags=["calm"],
+            energy=0.35,
+            beat_frames=[0, 24_000],
+        )
+        pack.add_scene(
+            "surge",
+            _make_wav_bytes(48_000, 330.0),
+            name="Surge",
+            bpm=120,
+            tags=["drive"],
+            energy=0.85,
+        )
+        pack.add_transition("dawn", "surge", _make_wav_bytes(4_800, 275.0))
+        v1_bytes = pack.to_v1_open_bytes()
+
+        members = _read_stored_zip(v1_bytes)
+        manifest = json.loads(members["manifest.json"].decode("utf-8"))
+        self.assertEqual(manifest["protocolVersion"], "1.0.0")
+        runepact_v1_open.verify_writer(manifest)
+        runepact_v1_open.verify_reader(manifest)
+
+        info = inspect_archive(v1_bytes)
+        self.assertEqual(info["songId"], "open-horizon")
+        self.assertEqual(info["protocolVersion"], "1.0.0")
+        self.assertEqual([s["id"] for s in info["scenes"]], ["dawn", "surge"])
+        self.assertEqual(info["transitions"], 6)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            w1 = td_path / "a.wav"
+            w2 = td_path / "b.wav"
+            out = td_path / "out.sasplay"
+            w1.write_bytes(_make_wav_bytes(48_000, 220.0))
+            w2.write_bytes(_make_wav_bytes(48_000, 330.0))
+            rc = cli_main(
+                [
+                    "pack",
+                    "--id",
+                    "cli-v1",
+                    "--protocol-version",
+                    "1.0.0",
+                    "--scene",
+                    f"a:{w1}:120:intro",
+                    "--scene",
+                    f"b:{w2}:120:drop",
+                    "-o",
+                    str(out),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            cli_info = inspect_archive(out)
+            self.assertEqual(cli_info["protocolVersion"], "1.0.0")
+            self.assertEqual(cli_info["songId"], "cli-v1")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,7 +26,13 @@ PYTHONPATH=python python3 -m runepact pack --id neon-chase \
   --scene combat:combat.wav:120 \
   -o neon-chase.sasplay
 
-# Inspect scenes, tags, energy, and transitions:
+# Pack a 4-layer Runepact 1.0 (.sasplay) container with progressive 1-MiB chunk hashes:
+PYTHONPATH=python python3 -m runepact pack --id neon-chase --protocol-version 1.0.0 \
+  --scene explore:explore.wav:120 \
+  --scene combat:combat.wav:120 \
+  -o neon-chase-v1.sasplay
+
+# Inspect scenes, tags, energy, and transitions (v3 or 1.x):
 PYTHONPATH=python python3 -m runepact inspect neon-chase.sasplay
 
 # Render an exact-duration stereo WAV cut (e.g. 37.5s for a Reel/video):

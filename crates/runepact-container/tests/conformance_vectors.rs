@@ -103,3 +103,40 @@ fn hostile_invalid_cases_vectors() {
         check_reader_result(verify_reader(&c.work, &[]), &c.expect_reader, &c.name);
     }
 }
+
+#[test]
+fn python_sdk_v1_open_archive_opens_in_rust_container_reader() {
+    use std::path::Path;
+    use std::process::Command;
+
+    let py_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python");
+    if !py_root.join("runepact/pack.py").exists() {
+        return;
+    }
+    let out = Command::new("python3")
+        .args([
+            "-EB",
+            "-c",
+            "import sys; from runepact import Pack; from array import array; \
+             p = Pack('py-rust-interop', extensions_used=['runepact.visual_glyphs.v1']); \
+             p.add_scene('dawn', array('h', [1200, -1200] * 24000), bpm=120, energy=0.4); \
+             p.add_scene('surge', array('h', [2400, -2400] * 24000), bpm=120, energy=0.85); \
+             p.add_transition('dawn', 'surge', array('h', [800, -800] * 4800)); \
+             sys.stdout.buffer.write(p.to_v1_open_bytes())",
+        ])
+        .current_dir(&py_root)
+        .output()
+        .expect("python3 must run");
+    assert!(
+        out.status.success(),
+        "python pack failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let opened = runepact_container::open_sasplay_archive(&out.stdout, &[])
+        .expect("Rust runepact-container must open Python-packed 1.0.0 archive");
+    verify_writer(&opened.work).expect("Python-packed 1.0.0 manifest must pass Rust verify_writer");
+    assert_eq!(opened.work.work_id, "py-rust-interop");
+    assert_eq!(opened.work.nodes.len(), 2);
+    assert!(opened.member("audio/clip-dawn.flac").is_some());
+    assert!(opened.member("audio/dawn-to-surge.flac").is_some());
+}

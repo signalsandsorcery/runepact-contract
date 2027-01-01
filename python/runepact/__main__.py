@@ -14,8 +14,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="runepact", description="Pack, inspect, or duration-cut .sasplay v3 songs.")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_pack = sub.add_parser("pack", help="Pack 1-15 WAV files into a .sasplay v3 archive")
+    p_pack = sub.add_parser("pack", help="Pack 1-15 WAV files into a .sasplay archive")
     p_pack.add_argument("--id", required=True, help="Song id (lowercase letters, digits, hyphens)")
+    p_pack.add_argument(
+        "--protocol-version",
+        default="3",
+        choices=("3", "1.0.0"),
+        help="Archive format version ('3' default or '1.0.0' 4-layer Runepact open protocol)",
+    )
     p_pack.add_argument(
         "--scene",
         action="append",
@@ -43,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
             bpm = int(parts[2]) if len(parts) >= 3 and parts[2] else 120
             tags = parts[3].split(",") if len(parts) >= 4 and parts[3] else ()
             builder.add_scene(sid, wav_path, name=sid.replace("-", " ").title(), bpm=bpm, tags=tags)
-        builder.save(args.output)
+        builder.save(args.output, protocol_version=args.protocol_version)
         return 0
 
     if args.cmd == "inspect":
