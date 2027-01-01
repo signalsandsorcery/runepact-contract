@@ -6,6 +6,16 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 
 ### Added
 
+- `runepact-reader`: `open` reads Runepact 1.x songs beside versions 2 and 3.
+- `runepact-reader`: `open_streaming` plays a song from any source that can be read at a place (`ReadAt`), such as a file or a
+  game's package, and keeps a limited amount of sound in memory.
+- `runepact-reader` and `runepact-writer`: a scene or a join can have stems (`multi-stem-v1`), and they can be QOA
+  (`qoa-stems-v1`).
+- `runepact-reader`: a scene's tags, energy, valence, beats, pickup and tail. `runepact-writer` writes them with
+  `write_with_meta`.
+- `runepact-core`, `runepact-wire` and `runepact-container`, three new crates, not on crates.io yet: the layers of Runepact 1.0,
+  without `std`.
+- `python/`: a package and a command that make and check `.sasplay` songs of version 3 and 1.0, with nothing but Python 3.10.
 - `runepact-mir`, a new crate, not on crates.io yet: measures a song's scenes for the `expression` and `occupancy` of a
   Runepact work, in ticks and without a model. Vocal windows and drum strikes come only from a voice and drums given by
   themselves. The numbers are the same bits on every computer and in a browser.
@@ -36,6 +46,8 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 
 - `runepact-reader`: in a Runepact 1.x song, a jump between two scenes that no edge names is a linear fade of 10 ms. It was an
   equal-power one, which is 3 dB louder where both scenes have the same music there.
+- `runepact-reader` refuses a version 3 song whose members do not lie in the order of play, with the new code
+  `ARCHIVE_NOT_IN_PLAY_ORDER`. It took such a song before.
 
 ## runepact-reader 0.1.0 (2026-12-24)
 
