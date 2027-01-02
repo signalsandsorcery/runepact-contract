@@ -30,6 +30,7 @@ A listener who does nothing hears the song as it was arranged. A player may also
 - **Version 2** uses the same stored-ZIP manifest structure with WAV audio members instead of FLAC. `runepact-reader` still opens version 2 archives.
 - **Version 1 ([`v1/schema.json`](v1/schema.json))** is a historical multi-stem loose-file draft (`contractVersion: "0.1.0-draft"`) parsed by the `runepact` crate. It is separate from the playable `.sasplay` format.
 - **Protocol 1.0 ([`docs/SPECIFICATION.md`](docs/SPECIFICATION.md))** is a newer, wider design (`protocolVersion: "1.0.0"`), not the version 1 above. In this repository, `runepact-reader` reads its `.sasplay` songs, whole and while they arrive; the release on crates.io does not yet.
+- **Optional extensions** add to a song without changing how it sounds: [`runepact.visual.v1`](docs/extensions/runepact.visual.v1.md) gives a scene a still, a loop and its part of a film.
 - **Note on extensions:** Published/player songs in this format are `.sasplay` stored-ZIP archives; authoring project files use `.sasproj`.
 
 ## Open a song

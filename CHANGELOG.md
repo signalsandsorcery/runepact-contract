@@ -6,6 +6,9 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
 
 ### Added
 
+- The optional extension `runepact.visual.v1`: a scene's still, loop and part of a film, and how the film joins at a
+  transition ([`docs/extensions/runepact.visual.v1.md`](docs/extensions/runepact.visual.v1.md)). Format 3's schema takes it; no sound
+  depends on it, and a reader that does not know it plays the song as before.
 - `runepact-reader`: `open` reads Runepact 1.x songs beside versions 2 and 3.
 - `runepact-reader`: `open_streaming` plays a song from any source that can be read at a place (`ReadAt`), such as a file or a
   game's package, and keeps a limited amount of sound in memory.
