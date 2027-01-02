@@ -54,7 +54,7 @@
           "$ref": "#/$defs/anchorAudio"
         },
         "targetBars": { "type": "number", "exclusiveMinimum": 0, "maximum": 32 },
-        "targetFrames": { "type": "integer", "minimum": 480, "maximum": 499999 },
+        "targetFrames": { "type": "integer", "minimum": 480, "maximum": 960000 },
         "styleTags": {
           "description": "Musical transition intent (e.g. 'drum-fill', 'riser', 'filter-sweep', 'breakdown', 'equal-power').",
           "type": "array",
@@ -89,18 +89,18 @@
         "contract": { "const": "runepact.transition-conditioning" },
         "requestVersion": { "const": 1 },
         "sampleRateHz": { "type": "integer", "enum": [44100, 48000] },
-        "frames": { "type": "integer", "minimum": 480, "maximum": 499999 },
+        "frames": { "type": "integer", "minimum": 480, "maximum": 960000 },
         "trimFromFrames": {
           "description": "Frames replaced from the end of the outgoing scene.",
           "type": "integer",
           "minimum": 0,
-          "maximum": 499999
+          "maximum": 960000
         },
         "trimToFrames": {
           "description": "Frames replaced from the start of the incoming scene.",
           "type": "integer",
           "minimum": 0,
-          "maximum": 499999
+          "maximum": 960000
         },
         "joinKind": {
           "type": "string",

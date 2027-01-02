@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::{self, CRC32_INIT, LARGE, MULTI_STEM, OpenMember, PLAIN, StoredMember};
 use crate::rules::{
-    FLAC_BLOCK, JOIN_FRAMES, LARGE_ARCHIVE, LARGE_SCENE_FRAMES, MAX_PROVENANCE, MULTI_STEM_V1,
+    FLAC_BLOCK, JOIN_FRAMES, LARGE_ARCHIVE, LARGE_JOIN_FRAMES, LARGE_SCENE_FRAMES, MAX_PROVENANCE, MULTI_STEM_V1,
     PROVENANCE, ParsedStemSpec, QOA_BLOCK, QOA_STEMS_V1, ROUTE_FRAMES, SCENE_FRAMES,
     alternates as alternates_of, bindings, check_wav_header_44, classify_assets,
     declares_extension, endpoint, field, flac_fault, format_gate, list, lists, member_rules,
@@ -1300,7 +1300,8 @@ fn build_streaming<R: ReadAt>(
         };
         let frames = whole(pin, "frames")?;
         let most = match (scene_length_assets.contains(asset.as_str()), large) {
-            (false, _) => JOIN_FRAMES,
+            (false, false) => JOIN_FRAMES,
+            (false, true) => LARGE_JOIN_FRAMES,
             (true, false) => SCENE_FRAMES,
             (true, true) => LARGE_SCENE_FRAMES,
         };

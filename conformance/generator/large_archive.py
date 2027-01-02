@@ -52,6 +52,7 @@ MAX_LARGE_DIRECTORY = 32 * 1024
 MAX_LARGE_MANIFEST = 2 * 1024 * 1024
 MAX_PROVENANCE_BYTES = 2 * 1024 * 1024
 LARGE_SCENE_FRAMES = 5_760_000
+LARGE_JOIN_FRAMES = 960_000
 MAX_LARGE_OCCURRENCES = 32
 CHUNK_BYTES = 1_048_576
 CHUNK_FRAMES = 128               # FLAC frames in a chunk at most, so 524,288 samples (silence codes tiny)
@@ -233,10 +234,10 @@ def package_large(folder, bpm, output, *, bridge_directory=None, order=None, sta
     joins = {pair: bridges[pair].frames + carried(pair) if pair in bridges else join_frames for pair in pairs}
     for pair, length in joins.items():
         if pair in bridges:
-            if bridges[pair].frames < 2 * EDGE_FRAMES or length > MAX_WAV_FRAMES:
+            if bridges[pair].frames < 2 * EDGE_FRAMES or length > LARGE_JOIN_FRAMES:
                 raise Refusal(f"{bridge_name(pair)}.wav: {bridges[pair].frames} frames; a bridge is "
-                              f"{2 * EDGE_FRAMES} to {MAX_WAV_FRAMES - carried(pair)} frames")
-        elif length > min(lengths.get(side, MAX_WAV_FRAMES) for side in pair):
+                              f"{2 * EDGE_FRAMES} to {LARGE_JOIN_FRAMES - carried(pair)} frames")
+        elif length > min(lengths.get(side, LARGE_JOIN_FRAMES) for side in pair):
             raise Refusal(f"{join_name(pair)}: the {length}-frame fade is longer than a scene it joins")
 
     def trims(pair):

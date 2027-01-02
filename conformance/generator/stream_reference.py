@@ -658,7 +658,7 @@ def checked_plan(source, manifest, members, large):
     decoded = BytesIO() if version == 3 else None
     scene_assets = {row["asset"] for row in manifest["song"]["scenes"].values()}
     if large:
-        from large_archive import LARGE_SCENE_FRAMES, chunk_issue
+        from large_archive import LARGE_JOIN_FRAMES, LARGE_SCENE_FRAMES, chunk_issue
     for asset, pin in manifest["assets"].items():
         member_rules(asset, pin, version, large)
         if pin["path"] not in members:
@@ -666,7 +666,7 @@ def checked_plan(source, manifest, members, large):
         offset, length, checksum = members.pop(pin["path"])
         frames = pin["frames"]
         maximum = (LARGE_SCENE_FRAMES if large else EXPERIMENTAL_LOCAL.scene_frames) if asset in scene_assets \
-            else MAX_WAV_FRAMES
+            else (LARGE_JOIN_FRAMES if large else MAX_WAV_FRAMES)
         payload = frames * STRIDE
         if decoded is not None:
             if not 1 <= frames <= maximum:

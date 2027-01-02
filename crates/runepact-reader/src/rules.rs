@@ -31,8 +31,9 @@ const V2: [&str; 3] = [
 /// A scene's longest length, in a plain and in a large song.
 pub(crate) const SCENE_FRAMES: i64 = 1_536_000;
 pub(crate) const LARGE_SCENE_FRAMES: i64 = 5_760_000;
-/// A join's longest length.
+/// A join's longest length in a plain and in a large song.
 pub(crate) const JOIN_FRAMES: i64 = 499_999;
+pub(crate) const LARGE_JOIN_FRAMES: i64 = 960_000;
 /// The longest hands-off route of a plain song.
 pub(crate) const ROUTE_FRAMES: u64 = 5_000_000;
 
@@ -436,7 +437,8 @@ fn assets(
         };
         let frames = whole(pin, "frames")?;
         let most = match (scene_length_assets.contains(asset.as_str()), large) {
-            (false, _) => JOIN_FRAMES,
+            (false, false) => JOIN_FRAMES,
+            (false, true) => LARGE_JOIN_FRAMES,
             (true, false) => SCENE_FRAMES,
             (true, true) => LARGE_SCENE_FRAMES,
         };
