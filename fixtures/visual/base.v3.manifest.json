@@ -1,0 +1,617 @@
+{
+  "assets": {
+    "a-to-b": {
+      "codec": "flac",
+      "frames": 96192,
+      "path": "audio/a-to-b.flac",
+      "provenance": {
+        "approvedBridgeSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "generatedAt": "2026-12-17T00:00:00Z",
+        "model": "kit-model",
+        "prompt": "a riser into B",
+        "sourceOptionSha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "sha256": "d5c5f3de61f89e5ed1cc0a1c72e2b3a895827257b088fc9511b166d5e84fbb7b"
+    },
+    "a-to-c": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/a-to-c.flac",
+      "sha256": "98edf36893b436690ba90a1ef12626c22cd15c85412618d591ea488ec8a8f980"
+    },
+    "a-to-silence": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/a-to-silence.flac",
+      "sha256": "6c5da3f82e39ef54cd89ad4f64435205af5825f732407cb70b346185f6b96b21"
+    },
+    "b-to-a": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/b-to-a.flac",
+      "sha256": "b17120f3a82a26e073147860cf1f2591ce1d144ae4d7aba6aa9cede859c394eb"
+    },
+    "b-to-c": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/b-to-c.flac",
+      "sha256": "a2a663f1fa76a28046eb63764e200cd964b2cf617e06a885c6747682d42d6acf"
+    },
+    "b-to-silence": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/b-to-silence.flac",
+      "sha256": "67de52d7c0eb957d2871ca22afc5b0a9e4f8acb30ab20ece46f1a2a18aa6b672"
+    },
+    "c-to-a": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/c-to-a.flac",
+      "sha256": "22b81fa1264cfae74e3a9b56a1245d2ff12ab80ffca2e9d060c757a778e98a40"
+    },
+    "c-to-b": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/c-to-b.flac",
+      "sha256": "a07726ab3e8cf7c67100ed65214453b4c1439596515604d0218327f9950e2214"
+    },
+    "c-to-silence": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/c-to-silence.flac",
+      "sha256": "72efe8a878808bfbe4718f020abffe8f7f6c1dfd8f42174db1036754bccc4873"
+    },
+    "clip-a": {
+      "codec": "flac",
+      "frames": 384000,
+      "path": "audio/clip-a.flac",
+      "sha256": "de89a245e6a69174d6297c19368e319a409529f2cb6fd75765fefdb32d80f3a5"
+    },
+    "clip-b": {
+      "codec": "flac",
+      "frames": 384000,
+      "path": "audio/clip-b.flac",
+      "sha256": "10be58eee81e8b141e99310b7e960bc432786f7da5c52f59b79106fb529a4597"
+    },
+    "clip-c": {
+      "codec": "flac",
+      "frames": 192000,
+      "path": "audio/clip-c.flac",
+      "sha256": "f20e5fea030414340a4ed30b75cb6b53a6a577bf7ccb13687744d48da79991e7"
+    },
+    "silence-to-a": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/silence-to-a.flac",
+      "sha256": "6f267db6913597bc4119013032142a9194430bf38c1801a8812d4a8a2f42aa1c"
+    },
+    "silence-to-b": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/silence-to-b.flac",
+      "sha256": "db2d0f70ab4c2651002c3f9250ecee8fa7f04661956c114e83985e3326d3c6f8"
+    },
+    "silence-to-c": {
+      "codec": "flac",
+      "frames": 480,
+      "path": "audio/silence-to-c.flac",
+      "sha256": "5347ef8f2db86008aac01ea68318b1fc888c15b7cf04a580dec5499a7d8709ce"
+    }
+  },
+  "directedTransitions": [
+    {
+      "asset": "silence-to-a",
+      "authoredKind": "entrance",
+      "from": {
+        "kind": "silence"
+      },
+      "to": {
+        "kind": "scene",
+        "sceneId": "a",
+        "songId": "generated-daw-loops"
+      }
+    },
+    {
+      "asset": "silence-to-b",
+      "authoredKind": "entrance",
+      "from": {
+        "kind": "silence"
+      },
+      "to": {
+        "kind": "scene",
+        "sceneId": "b",
+        "songId": "generated-daw-loops"
+      }
+    },
+    {
+      "asset": "silence-to-c",
+      "authoredKind": "entrance",
+      "from": {
+        "kind": "silence"
+      },
+      "to": {
+        "kind": "scene",
+        "sceneId": "c",
+        "songId": "generated-daw-loops"
+      }
+    },
+    {
+      "asset": "a-to-silence",
+      "authoredKind": "exit",
+      "from": {
+        "kind": "scene",
+        "sceneId": "a",
+        "songId": "generated-daw-loops"
+      },
+      "to": {
+        "kind": "silence"
+      }
+    },
+    {
+      "asset": "a-to-b",
+      "authoredKind": "crossfade",
+      "from": {
+        "kind": "scene",
+        "sceneId": "a",
+        "songId": "generated-daw-loops"
+      },
+      "to": {
+        "kind": "scene",
+        "sceneId": "b",
+        "songId": "generated-daw-loops"
+      }
+    },
+    {
+      "asset": "a-to-c",
+      "authoredKind": "crossfade",
+      "from": {
+        "kind": "scene",
+        "sceneId": "a",
+        "songId": "generated-daw-loops"
+      },
+      "to": {
+        "kind": "scene",
+        "sceneId": "c",
+        "songId": "generated-daw-loops"
+      }
+    },
+    {
+      "asset": "b-to-silence",
+      "authoredKind": "exit",
+      "from": {
+        "kind": "scene",
+        "sceneId": "b",
+        "songId": "generated-daw-loops"
+      },
+      "to": {
+        "kind": "silence"
+      }
+    },
+    {
+      "asset": "b-to-a",
+      "authoredKind": "crossfade",
+      "from": {
+        "kind": "scene",
+        "sceneId": "b",
+        "songId": "generated-daw-loops"
+      },
+      "to": {
+        "kind": "scene",
+        "sceneId": "a",
+        "songId": "generated-daw-loops"
+      }
+    },
+    {
+      "asset": "b-to-c",
+      "authoredKind": "crossfade",
+      "from": {
+        "kind": "scene",
+        "sceneId": "b",
+        "songId": "generated-daw-loops"
+      },
+      "to": {
+        "kind": "scene",
+        "sceneId": "c",
+        "songId": "generated-daw-loops"
+      }
+    },
+    {
+      "asset": "c-to-silence",
+      "authoredKind": "exit",
+      "from": {
+        "kind": "scene",
+        "sceneId": "c",
+        "songId": "generated-daw-loops"
+      },
+      "to": {
+        "kind": "silence"
+      }
+    },
+    {
+      "asset": "c-to-a",
+      "authoredKind": "crossfade",
+      "from": {
+        "kind": "scene",
+        "sceneId": "c",
+        "songId": "generated-daw-loops"
+      },
+      "to": {
+        "kind": "scene",
+        "sceneId": "a",
+        "songId": "generated-daw-loops"
+      }
+    },
+    {
+      "asset": "c-to-b",
+      "authoredKind": "crossfade",
+      "from": {
+        "kind": "scene",
+        "sceneId": "c",
+        "songId": "generated-daw-loops"
+      },
+      "to": {
+        "kind": "scene",
+        "sceneId": "b",
+        "songId": "generated-daw-loops"
+      }
+    }
+  ],
+  "edits": {
+    "artistStay": {
+      "assetId": "clip-a",
+      "assetSha256": "de89a245e6a69174d6297c19368e319a409529f2cb6fd75765fefdb32d80f3a5",
+      "label": "Stay on Loop A",
+      "localFrames": [
+        96000,
+        192000
+      ],
+      "maxAdditionalPasses": 1,
+      "occurrenceId": "first-loop",
+      "songId": "generated-daw-loops"
+    },
+    "finalSilenceFrames": 12000,
+    "repeatRegions": [
+      {
+        "assetId": "clip-a",
+        "assetSha256": "de89a245e6a69174d6297c19368e319a409529f2cb6fd75765fefdb32d80f3a5",
+        "localFrames": [
+          96000,
+          192000
+        ],
+        "occurrenceId": "first-loop",
+        "preparedSeams": [
+          96000,
+          192000
+        ],
+        "sceneId": "a",
+        "songId": "generated-daw-loops"
+      }
+    ],
+    "savedGeneration": 1,
+    "treatments": [
+      {
+        "destinationAsset": "clip-a",
+        "destinationTrim": [
+          0,
+          480
+        ],
+        "from": {
+          "kind": "silence"
+        },
+        "kind": "fade",
+        "overlapAsset": "silence-to-a",
+        "sourceAsset": null,
+        "sourceTrim": [
+          0,
+          0
+        ],
+        "to": {
+          "kind": "scene",
+          "sceneId": "a",
+          "songId": "generated-daw-loops"
+        }
+      },
+      {
+        "destinationAsset": "clip-b",
+        "destinationTrim": [
+          0,
+          480
+        ],
+        "from": {
+          "kind": "silence"
+        },
+        "kind": "fade",
+        "overlapAsset": "silence-to-b",
+        "sourceAsset": null,
+        "sourceTrim": [
+          0,
+          0
+        ],
+        "to": {
+          "kind": "scene",
+          "sceneId": "b",
+          "songId": "generated-daw-loops"
+        }
+      },
+      {
+        "destinationAsset": "clip-c",
+        "destinationTrim": [
+          0,
+          480
+        ],
+        "from": {
+          "kind": "silence"
+        },
+        "kind": "fade",
+        "overlapAsset": "silence-to-c",
+        "sourceAsset": null,
+        "sourceTrim": [
+          0,
+          0
+        ],
+        "to": {
+          "kind": "scene",
+          "sceneId": "c",
+          "songId": "generated-daw-loops"
+        }
+      },
+      {
+        "destinationAsset": null,
+        "destinationTrim": [
+          0,
+          0
+        ],
+        "from": {
+          "kind": "scene",
+          "sceneId": "a",
+          "songId": "generated-daw-loops"
+        },
+        "kind": "fade",
+        "overlapAsset": "a-to-silence",
+        "sourceAsset": "clip-a",
+        "sourceTrim": [
+          383520,
+          384000
+        ],
+        "to": {
+          "kind": "silence"
+        }
+      },
+      {
+        "destinationAsset": "clip-b",
+        "destinationTrim": [
+          0,
+          96
+        ],
+        "from": {
+          "kind": "scene",
+          "sceneId": "a",
+          "songId": "generated-daw-loops"
+        },
+        "kind": "fade",
+        "overlapAsset": "a-to-b",
+        "sourceAsset": "clip-a",
+        "sourceTrim": [
+          383904,
+          384000
+        ],
+        "to": {
+          "kind": "scene",
+          "sceneId": "b",
+          "songId": "generated-daw-loops"
+        }
+      },
+      {
+        "destinationAsset": "clip-c",
+        "destinationTrim": [
+          0,
+          480
+        ],
+        "from": {
+          "kind": "scene",
+          "sceneId": "a",
+          "songId": "generated-daw-loops"
+        },
+        "kind": "fade",
+        "overlapAsset": "a-to-c",
+        "sourceAsset": "clip-a",
+        "sourceTrim": [
+          383520,
+          384000
+        ],
+        "to": {
+          "kind": "scene",
+          "sceneId": "c",
+          "songId": "generated-daw-loops"
+        }
+      },
+      {
+        "destinationAsset": null,
+        "destinationTrim": [
+          0,
+          0
+        ],
+        "from": {
+          "kind": "scene",
+          "sceneId": "b",
+          "songId": "generated-daw-loops"
+        },
+        "kind": "fade",
+        "overlapAsset": "b-to-silence",
+        "sourceAsset": "clip-b",
+        "sourceTrim": [
+          383520,
+          384000
+        ],
+        "to": {
+          "kind": "silence"
+        }
+      },
+      {
+        "destinationAsset": "clip-a",
+        "destinationTrim": [
+          0,
+          480
+        ],
+        "from": {
+          "kind": "scene",
+          "sceneId": "b",
+          "songId": "generated-daw-loops"
+        },
+        "kind": "fade",
+        "overlapAsset": "b-to-a",
+        "sourceAsset": "clip-b",
+        "sourceTrim": [
+          383520,
+          384000
+        ],
+        "to": {
+          "kind": "scene",
+          "sceneId": "a",
+          "songId": "generated-daw-loops"
+        }
+      },
+      {
+        "destinationAsset": "clip-c",
+        "destinationTrim": [
+          0,
+          480
+        ],
+        "from": {
+          "kind": "scene",
+          "sceneId": "b",
+          "songId": "generated-daw-loops"
+        },
+        "kind": "fade",
+        "overlapAsset": "b-to-c",
+        "sourceAsset": "clip-b",
+        "sourceTrim": [
+          383520,
+          384000
+        ],
+        "to": {
+          "kind": "scene",
+          "sceneId": "c",
+          "songId": "generated-daw-loops"
+        }
+      },
+      {
+        "destinationAsset": null,
+        "destinationTrim": [
+          0,
+          0
+        ],
+        "from": {
+          "kind": "scene",
+          "sceneId": "c",
+          "songId": "generated-daw-loops"
+        },
+        "kind": "fade",
+        "overlapAsset": "c-to-silence",
+        "sourceAsset": "clip-c",
+        "sourceTrim": [
+          191520,
+          192000
+        ],
+        "to": {
+          "kind": "silence"
+        }
+      },
+      {
+        "destinationAsset": "clip-a",
+        "destinationTrim": [
+          0,
+          480
+        ],
+        "from": {
+          "kind": "scene",
+          "sceneId": "c",
+          "songId": "generated-daw-loops"
+        },
+        "kind": "fade",
+        "overlapAsset": "c-to-a",
+        "sourceAsset": "clip-c",
+        "sourceTrim": [
+          191520,
+          192000
+        ],
+        "to": {
+          "kind": "scene",
+          "sceneId": "a",
+          "songId": "generated-daw-loops"
+        }
+      },
+      {
+        "destinationAsset": "clip-b",
+        "destinationTrim": [
+          0,
+          480
+        ],
+        "from": {
+          "kind": "scene",
+          "sceneId": "c",
+          "songId": "generated-daw-loops"
+        },
+        "kind": "fade",
+        "overlapAsset": "c-to-b",
+        "sourceAsset": "clip-c",
+        "sourceTrim": [
+          191520,
+          192000
+        ],
+        "to": {
+          "kind": "scene",
+          "sceneId": "b",
+          "songId": "generated-daw-loops"
+        }
+      }
+    ],
+    "version": 1
+  },
+  "proposalVersion": 3,
+  "requiredFeatures": [
+    "artist-stay-v1",
+    "edited-transitions-v1",
+    "one-sided-fades-v1",
+    "flac-members-v1"
+  ],
+  "sampleRateHz": 48000,
+  "song": {
+    "arrangement": [
+      {
+        "instance": "first-loop",
+        "scene": "a"
+      },
+      {
+        "instance": "second-loop",
+        "scene": "b"
+      },
+      {
+        "instance": "third-loop",
+        "scene": "c"
+      }
+    ],
+    "id": "generated-daw-loops",
+    "scenes": {
+      "a": {
+        "asset": "clip-a",
+        "bpm": 120,
+        "displayName": "Loop A",
+        "lengthTicks": 15360
+      },
+      "b": {
+        "asset": "clip-b",
+        "bpm": 120,
+        "displayName": "Loop B",
+        "lengthTicks": 15360
+      },
+      "c": {
+        "asset": "clip-c",
+        "bpm": 120,
+        "displayName": "Loop C",
+        "lengthTicks": 7680
+      }
+    }
+  },
+  "ticksPerQuarter": 960
+}

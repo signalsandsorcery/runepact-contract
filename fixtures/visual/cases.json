@@ -1,0 +1,1120 @@
+{
+  "extension": "runepact.visual.v1",
+  "base": "base.v3.manifest.json",
+  "cases": [
+    {
+      "name": "whole",
+      "valid": true,
+      "why": "a film, a still, a loop, a focal point and a join",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "poster-only",
+      "valid": true,
+      "why": "a scene may have a still and nothing else",
+      "song": null,
+      "scene": {
+        "posterUri": "visuals/a-poster.webp"
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "join-cut",
+      "valid": true,
+      "why": "one transition cuts",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": {
+        "joinStyle": "cut"
+      },
+      "listed": true
+    },
+    {
+      "name": "join-dissolve-length",
+      "valid": true,
+      "why": "one transition dissolves for its own length",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": {
+        "joinStyle": "dissolve",
+        "dissolveTicks": 1920
+      },
+      "listed": true
+    },
+    {
+      "name": "fit-rate",
+      "valid": true,
+      "why": "a clip may run a little slower or faster instead of starting again",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "fit-rate"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "unknown-member",
+      "valid": true,
+      "why": "a later version may add a member: a reader of today goes past it",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        },
+        "caption": "A road at night"
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "not-listed",
+      "valid": true,
+      "why": "the schema does not tie the object to extensionsUsed; the writer's check does",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": false
+    },
+    {
+      "name": "join-style-unknown",
+      "valid": false,
+      "why": "a join is a dissolve or a cut",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": {
+        "joinStyle": "wipe"
+      },
+      "listed": true
+    },
+    {
+      "name": "default-join-style-unknown",
+      "valid": false,
+      "why": "the song's own join is a dissolve or a cut",
+      "song": {
+        "defaultJoinStyle": "fade",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "dissolve-negative",
+      "valid": false,
+      "why": "a length is not negative",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": {
+        "dissolveTicks": -1
+      },
+      "listed": true
+    },
+    {
+      "name": "focal-three",
+      "valid": false,
+      "why": "a focal point is x and y",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "focal-outside",
+      "valid": false,
+      "why": "a focal point lies in the picture",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          1.2,
+          0.5
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "stage-without-asset",
+      "valid": false,
+      "why": "a stage names its film",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "inMs": 0,
+          "outMs": 8000
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "stage-asset-empty",
+      "valid": false,
+      "why": "a film's name is not empty",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "in-negative",
+      "valid": false,
+      "why": "a clip does not begin before the film",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": -1,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "in-fraction",
+      "valid": false,
+      "why": "times are whole milliseconds",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000.5,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "tail-negative",
+      "valid": false,
+      "why": "a tail handle is not negative",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": -200,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "overflow-unknown",
+      "valid": false,
+      "why": "a short clip starts again or changes its rate",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "freeze"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "poster-hash-short",
+      "valid": false,
+      "why": "a digest is 64 hex digits",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abc123",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "poster-uri-empty",
+      "valid": false,
+      "why": "an address is not empty",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "film-without-address",
+      "valid": false,
+      "why": "a film says where it stands",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "film-addresses-empty",
+      "valid": false,
+      "why": "a film has at least one address",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": []
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "film-mime-unknown",
+      "valid": false,
+      "why": "a film is MP4 or WebM",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/quicktime",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "film-bytes-zero",
+      "valid": false,
+      "why": "a film has a size",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 0,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "film-hash-upper",
+      "valid": false,
+      "why": "a digest is lower case",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": {
+          "film": {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        }
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "stage-assets-list",
+      "valid": false,
+      "why": "the films are named, not listed",
+      "song": {
+        "defaultJoinStyle": "dissolve",
+        "defaultDissolveTicks": 960,
+        "stageAssets": [
+          {
+            "mime": "video/mp4",
+            "codecs": "avc1.640028",
+            "width": 1280,
+            "height": 720,
+            "durationMs": 96000,
+            "gopMs": 1000,
+            "bytes": 12345678,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "uris": [
+              "https://media.example.org/films/night-drive-3f478a83.mp4"
+            ]
+          }
+        ]
+      },
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    },
+    {
+      "name": "song-visual-not-object",
+      "valid": false,
+      "why": "the extension's value is an object",
+      "song": "dissolve",
+      "scene": {
+        "posterUri": "https://media.example.org/films/a-poster-0a1b2c3d.webp",
+        "posterSha256": "abababababababababababababababababababababababababababababababab",
+        "nodeLoopUri": "https://media.example.org/films/a-loop-4e5f6a7b.mp4",
+        "nodeLoopSha256": "abababababababababababababababababababababababababababababababab",
+        "focalPoint": [
+          0.5,
+          0.4
+        ],
+        "stage": {
+          "asset": "film",
+          "inMs": 4000,
+          "outMs": 20000,
+          "tailHandleMs": 1500,
+          "overflow": "crossfade-loop"
+        }
+      },
+      "join": null,
+      "listed": true
+    }
+  ]
+}

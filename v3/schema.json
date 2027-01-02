@@ -35,6 +35,7 @@
       "description": "Optional reverse-DNS vendor conditioning/metadata namespace (MIDI SysEx style, e.g. 'google.lyria', 'com.elevenlabs'). Baseline players ignore unknown vendor keys.",
       "type": "object"
     },
+    "runepact.visual.v1": { "$ref": "#/$defs/visualSong" },
     "requiredFeatures": {
       "type": "array",
       "uniqueItems": true,
@@ -122,7 +123,8 @@
               "vendor": {
                 "description": "Optional vendor-specific generator conditioning metadata.",
                 "type": "object"
-              }
+              },
+              "runepact.visual.v1": { "$ref": "#/$defs/visualScene" }
             }
           }
         },
@@ -382,6 +384,7 @@
       ],
       "properties": {
         "kind": { "type": "string", "enum": ["fade", "cut"] },
+        "runepact.visual.v1": { "$ref": "#/$defs/visualJoin" },
         "from": { "$ref": "#/$defs/endpoint" },
         "to": { "$ref": "#/$defs/endpoint" },
         "overlapAsset": { "type": "string", "minLength": 1 },
@@ -412,6 +415,93 @@
         "preparedSeams": { "$ref": "#/$defs/framePair" },
         "label": { "type": "string" },
         "maxAdditionalPasses": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "visualSong": {
+      "description": "Optional extension runepact.visual.v1, listed in extensionsUsed: a song's own pictures and film. No sound depends on it, and a reader that does not know it plays the song as before.",
+      "type": "object",
+      "properties": {
+        "defaultJoinStyle": {
+          "description": "How the film goes from one scene's clip to the next during a transition, unless the treatment says otherwise.",
+          "enum": ["dissolve", "cut"]
+        },
+        "defaultDissolveTicks": {
+          "description": "A hint for the length of a dissolve. A player may choose its own.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "stageAssets": {
+          "description": "The films, by the name the scenes use.",
+          "type": "object",
+          "maxProperties": 16,
+          "additionalProperties": { "$ref": "#/$defs/visualStageAsset" }
+        }
+      }
+    },
+    "visualStageAsset": {
+      "description": "One film. It stands outside the archive. Video only: a player mutes it and never waits for it.",
+      "type": "object",
+      "required": ["uris"],
+      "properties": {
+        "mime": { "enum": ["video/mp4", "video/webm"] },
+        "codecs": { "type": "string" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "durationMs": { "type": "integer", "minimum": 0 },
+        "gopMs": { "description": "Time between key frames.", "type": "integer", "minimum": 1 },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "uris": {
+          "description": "Where the film stands: https addresses, or addresses relative to the place the song came from. A player loads only from places it trusts.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/visualAddress" }
+        }
+      }
+    },
+    "visualAddress": { "type": "string", "minLength": 1, "maxLength": 2048 },
+    "visualScene": {
+      "description": "A scene's pictures: a still, a short loop for the small view, and its part of a film.",
+      "type": "object",
+      "properties": {
+        "posterUri": { "$ref": "#/$defs/visualAddress" },
+        "posterSha256": { "$ref": "#/$defs/sha256" },
+        "nodeLoopUri": { "$ref": "#/$defs/visualAddress" },
+        "nodeLoopSha256": { "$ref": "#/$defs/sha256" },
+        "focalPoint": {
+          "description": "The point of the picture that stays in view when it is cropped: x and y from 0 to 1, from the top left.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "stage": {
+          "type": "object",
+          "required": ["asset"],
+          "properties": {
+            "asset": { "description": "A name in stageAssets.", "type": "string", "minLength": 1 },
+            "inMs": { "type": "integer", "minimum": 0 },
+            "outMs": { "description": "At least 100 ms after inMs.", "type": "integer", "minimum": 100 },
+            "tailHandleMs": {
+              "description": "Film after outMs that a transition out of the scene may run into. Never shown while the scene repeats.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "overflow": {
+              "description": "What a clip shorter than its scene does: start again under a short fade, or run up to a quarter slower or faster.",
+              "enum": ["crossfade-loop", "fit-rate"]
+            }
+          }
+        }
+      }
+    },
+    "visualJoin": {
+      "description": "The film's way through this one transition.",
+      "type": "object",
+      "properties": {
+        "joinStyle": { "enum": ["dissolve", "cut"] },
+        "dissolveTicks": { "type": "integer", "minimum": 0 }
       }
     }
   }
