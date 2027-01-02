@@ -9,7 +9,7 @@ homepage.workspace = true
 documentation = "https://docs.rs/runepact-reader"
 keywords.workspace = true
 categories.workspace = true
-# Not on crates.io until scriptorium-flac is.
+# 0.1.0 is on crates.io. The next release waits for runepact-core and runepact-container, which are not there yet.
 publish = false
 description = "Reads a whole .sasplay song: checks the archive, every hash and every join, and decodes the audio."
 readme = "../../README.md"
