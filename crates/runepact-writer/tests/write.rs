@@ -213,6 +213,35 @@ fn a_long_song_is_a_large_one() {
     assert!(open_with(&bytes, &limits).unwrap().scenes[0].clip.samples() == long[0]);
 }
 
+/// Up to 20 seconds, whatever else the song is. Over 499,999 frames only a large song can hold it.
+#[test]
+fn a_long_join_makes_a_song_a_large_one() {
+    let sounds = sounds(3);
+    for (frames, large) in [(499_999, false), (500_000, true), (960_000, true)] {
+        let bridge = vec![100i16; frames * CHANNELS];
+        let mut given = song(&sounds);
+        given.joins.push(Join {
+            from: Some(1),
+            to: Some(2),
+            samples: &bridge,
+            trim: 24_000,
+        });
+        let bytes = write(&given).unwrap_or_else(|error| panic!("{frames}: {error}"));
+        let (manifest, _) = parts(&bytes);
+        let features = manifest["requiredFeatures"].as_array().unwrap();
+        assert_eq!(features.iter().any(|f| f == "large-archive-v1"), large);
+    }
+    let bridge = vec![100i16; 960_001 * CHANNELS];
+    let mut given = song(&sounds);
+    given.joins.push(Join {
+        from: Some(1),
+        to: Some(2),
+        samples: &bridge,
+        trim: 24_000,
+    });
+    assert!(matches!(write(&given), Err(Error::Refused(_))));
+}
+
 #[test]
 fn a_length_that_no_tempo_has_is_refused_with_the_nearest() {
     // Two bars at 105 beats a minute are 219,428.57 frames: either neighbour will do.

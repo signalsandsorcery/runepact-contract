@@ -60,9 +60,10 @@ const BLOCK: usize = 4096;
 const CHUNK_BYTES: usize = 1 << 20;
 const CHUNK_BLOCKS: usize = 128;
 /// The most a song may have without being a large one, besides three scenes: frames of a scene, frames of the whole
-/// way through with the Stay once, and places in the order.
+/// way through with the Stay once, frames of a join, and places in the order.
 const PLAIN_SCENE: usize = 1_536_000;
 const PLAIN_ROUTE: usize = 5_000_000;
+const PLAIN_JOIN: usize = 499_999;
 const PLAIN_PLACES: usize = 8;
 /// The most places in the order of a large song.
 const MOST_PLACES: usize = 32;
@@ -95,7 +96,7 @@ pub struct Join<'a> {
     pub from: Edge,
     /// The scene after it. `None`: the song ends here.
     pub to: Edge,
-    /// Left and right in turn, up to 499,999 frames.
+    /// Left and right in turn, up to 960,000 frames: 20 seconds. Over 499,999 the song is a large one.
     pub samples: &'a [i16],
     /// How many frames of the scene before and of the scene after it takes the place of. As many as the join has: the
     /// two scenes overlap in it. Fewer: the join puts time between them.
@@ -961,7 +962,8 @@ fn is_large(song: &Song<'_>, joins: &[Placed]) -> Result<bool, Error> {
     Ok(song.scenes.len() != 3
         || song.order.len() > PLAIN_PLACES
         || route > PLAIN_ROUTE
-        || (song.scenes.iter()).any(|scene| scene.samples.len() / CHANNELS > PLAIN_SCENE))
+        || (song.scenes.iter()).any(|scene| scene.samples.len() / CHANNELS > PLAIN_SCENE)
+        || (joins.iter()).any(|join| join.samples.len() / CHANNELS > PLAIN_JOIN))
 }
 
 fn find(joins: &[Placed], from: Edge, to: Edge) -> Option<&Placed> {

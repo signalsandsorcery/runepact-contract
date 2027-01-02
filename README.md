@@ -68,6 +68,7 @@ To make a song, start with the example at the top of [`runepact-writer`](crates/
 - One song in a file. A file with several songs, and transitions between songs, are planned.
 - 48 kHz, stereo, 16 bits. Version 3 stores the audio as FLAC, version 2 as WAV.
 - 1 to 15 scenes.
+- A transition of up to 20 seconds (960,000 frames).
 
 ## Work on it
 
