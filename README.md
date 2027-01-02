@@ -59,7 +59,8 @@ To make a song, start with the example at the top of [`runepact-writer`](crates/
 
 ## Where the songs come from, and what plays them
 
-- **Lab** exports and publishes songs in this format. This is new (December 2026): it is in the [source](https://github.com/signalsandsorcery/studio), and not yet in the installers of the [downloads page](https://signalsandsorcery.com/downloads/).
+- [**Web Lab**](https://signalsandsorceryapi.com/lab/) exports and publishes songs in this format, in the browser.
+- **Lab**, the desktop app, does too. This is new (December 2026): it is in the [source](https://github.com/signalsandsorcery/studio), and not yet in the installers of the [downloads page](https://signalsandsorcery.com/downloads/).
 - [**Minstrel**](https://github.com/signalsandsorcery/minstrel-audio-player) plays them, as a Rust library.
 - The [**song inspector**](https://signalsandsorcery.com/examples/song-inspector/) shows in your browser what is in a song. [**Song from text**](https://signalsandsorcery.com/examples/song-from-text/) writes one.
 
@@ -68,7 +69,9 @@ To make a song, start with the example at the top of [`runepact-writer`](crates/
 - One song in a file. A file with several songs, and transitions between songs, are planned.
 - 48 kHz, stereo, 16 bits. Version 3 stores the audio as FLAC, version 2 as WAV.
 - 1 to 15 scenes.
-- A transition of up to 20 seconds (960,000 frames).
+- A transition of up to 20 seconds (960,000 frames). One of more than 499,999 frames, about 10.4 seconds, needs a song that lists
+  `large-archive-v1`; `runepact-writer` lists it by itself.
+- Several sounds for the same way between two scenes also need `large-archive-v1`.
 
 ## Work on it
 
