@@ -605,7 +605,9 @@ mod tests {
         if !py_root.join("runepact/pack.py").exists() {
             return;
         }
-        let out = Command::new("python3")
+        // Windows' Python has no `python3`; there that name opens the Store.
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let out = Command::new(python)
             .args([
                 "-EB",
                 "-c",
@@ -618,7 +620,7 @@ mod tests {
             ])
             .current_dir(&py_root)
             .output()
-            .expect("python3 must run");
+            .expect("Python must run");
         assert!(out.status.success());
 
         let song = open(&out.stdout).expect("runepact-reader must open Runepact 1.0.0 archive");

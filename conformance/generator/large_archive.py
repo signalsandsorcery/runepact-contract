@@ -298,7 +298,7 @@ def write_large(bpm, clips, bridges, records, pairs, joins, lengths, order, scen
     for pair in pairs:
         source, destination = pair
         if pair in bridges:
-            bridge = song_gain(pcm16(bridges[pair])[0], song_gain_db)
+            bridge = song_gain(pcm16(bridges[pair], max_frames=LARGE_JOIN_FRAMES)[0], song_gain_db)
             spooled(join_name(pair), bridge_member(tails.get(source), bridge, heads.get(destination)))
         else:
             spooled(join_name(pair), mix_tail_head(tails.get(source), heads.get(destination), joins[pair]))

@@ -63,12 +63,12 @@ class PythonRunepactSdkTests(unittest.TestCase):
         self.assertIn("large-archive-v1", info["requiredFeatures"])
         self.assertEqual(len(info["scenes"]), 2)
 
-        with tempfile.NamedTemporaryFile(suffix=".sasplay") as tmp:
-            tmp.write(sasplay)
-            tmp.flush()
+        with tempfile.TemporaryDirectory() as td:  # Windows opens no file a second time that is still open to write
+            song = Path(td) / "song.sasplay"
+            song.write_bytes(sasplay)
             # Validate against the conformance kit's own chunked & stream reference readers!
-            stream_reference.inspect(Path(tmp.name))
-            receipt = chunked_reader.measure(Path(tmp.name), 3)
+            stream_reference.inspect(song)
+            receipt = chunked_reader.measure(song, 3)
             self.assertEqual(receipt["steps"], 3)
 
         cut_wav = cut_to_wav_bytes(sasplay, 5.5)
@@ -84,10 +84,10 @@ class PythonRunepactSdkTests(unittest.TestCase):
         sasplay = pack.to_bytes()
         info = inspect_archive(sasplay)
         self.assertNotIn("large-archive-v1", info["requiredFeatures"])
-        with tempfile.NamedTemporaryFile(suffix=".sasplay") as tmp:
-            tmp.write(sasplay)
-            tmp.flush()
-            stream_reference.inspect(Path(tmp.name))
+        with tempfile.TemporaryDirectory() as td:
+            song = Path(td) / "song.sasplay"
+            song.write_bytes(sasplay)
+            stream_reference.inspect(song)
 
     def test_v1_open_protocol_archive_passes_writer_validator_and_cli_inspect(self) -> None:
         import json

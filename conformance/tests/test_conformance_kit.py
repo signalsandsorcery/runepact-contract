@@ -13,12 +13,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 
 CONFORMANCE = Path(__file__).resolve().parents[1]
 GENERATOR = CONFORMANCE / "generator"
 sys.path.insert(0, str(GENERATOR))
 
 import conformance_kit  # noqa: E402
+from large_archive import LARGE_JOIN_FRAMES, carried, package_large  # noqa: E402
+from stream_reference import inspect  # noqa: E402
+from wav_folder import Refusal  # noqa: E402
 
 KIT = os.environ.get("SASPLAY_KIT")
 README = (CONFORMANCE / "README.md").read_text(encoding="utf-8")
@@ -63,6 +67,28 @@ class CommandLine(Folder):
         self.assertEqual(said.returncode, 2)
         self.assertIn("choose a new folder", said.stdout)
         self.assertEqual([path.name for path in self.folder.iterdir()], ["mine.txt"])
+
+
+class LongBridges(Folder):
+    def packed(self, frames):
+        """Two silent scenes of a bar at 120 BPM, and a bridge that makes a join of `frames`."""
+        bridges = self.folder / "bridges"
+        bridges.mkdir()
+        for path, length in ((self.folder / "A.wav", 96_000), (self.folder / "B.wav", 96_000),
+                             (bridges / "A-to-B.wav", frames - carried(("a", "b")))):
+            with wave.open(str(path), "wb") as clip:
+                clip.setparams((2, 2, 48_000, 0, "NONE", ""))
+                clip.writeframes(bytes(length * 4))
+        song = self.folder / "song.sasplay"
+        package_large(self.folder, 120, song, bridge_directory=bridges, region=(4_800, 90_000))
+        return song
+
+    def test_the_longest_bridge_of_a_large_song_is_packed_and_read(self):
+        inspect(self.packed(LARGE_JOIN_FRAMES))
+
+    def test_one_frame_more_is_refused(self):
+        with self.assertRaisesRegex(Refusal, "a bridge is"):
+            self.packed(LARGE_JOIN_FRAMES + 1)
 
 
 class Guide(unittest.TestCase):

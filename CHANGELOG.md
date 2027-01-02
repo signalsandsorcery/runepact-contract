@@ -56,6 +56,9 @@ Changes to the `.sasplay` format and to `runepact`, its Rust parser and validato
   the last, and the others were lost.
 - `runepact-reader`: in a Runepact 1.x song, a jump between two scenes that no edge names is a linear fade of 10 ms. It was an
   equal-power one, which is 3 dB louder where both scenes have the same music there.
+- A join of a large song may be 960,000 frames long, 20 seconds (it was 499,999). The kit's `large_archive.py` packs such a
+  bridge; it refused the WAV of one.
+- The Python kit's `pack --scene` takes a Windows path with its drive, such as `a:C:\songs\a.wav:120`.
 - `runepact-reader` refuses a version 3 song whose members do not lie in the order of play, with the new code
   `ARCHIVE_NOT_IN_PLAY_ORDER`. It took such a song before.
 

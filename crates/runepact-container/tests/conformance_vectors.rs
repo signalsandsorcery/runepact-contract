@@ -113,7 +113,9 @@ fn python_sdk_v1_open_archive_opens_in_rust_container_reader() {
     if !py_root.join("runepact/pack.py").exists() {
         return;
     }
-    let out = Command::new("python3")
+    // Windows' Python has no `python3`; there that name opens the Store.
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let out = Command::new(python)
         .args([
             "-EB",
             "-c",
@@ -126,7 +128,7 @@ fn python_sdk_v1_open_archive_opens_in_rust_container_reader() {
         ])
         .current_dir(&py_root)
         .output()
-        .expect("python3 must run");
+        .expect("Python must run");
     assert!(
         out.status.success(),
         "python pack failed: {}",

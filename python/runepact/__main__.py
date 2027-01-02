@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
         builder = Pack(args.id)
         for spec in args.scene:
             parts = spec.split(":")
+            if len(parts) > 2 and len(parts[1]) == 1 and parts[2][:1] in ("\\", "/"):
+                parts[1:3] = [":".join(parts[1:3])]  # a Windows drive: C:\songs\a.wav
             if len(parts) < 2:
                 raise SystemExit(f"Invalid --scene {spec!r}; expected id:path.wav[:bpm[:tags]]")
             sid, wav_path = parts[0], parts[1]
